@@ -51,7 +51,7 @@ class Access {
         // All mutations require application/json, including cancellation. No CORS.
         return http.csrf(c -> c.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(a -> a.requestMatchers("/actuator/health", "/", "/index.html", "/app.js", "/platform.js", "/app.css", "/favicon.svg", "/favicon.ico").permitAll()
+                .authorizeHttpRequests(a -> a.requestMatchers("/actuator/health", "/", "/index.html", "/app.js", "/platform.js", "/app.css", "/favicon.svg", "/favicon.ico", "/vendor/**").permitAll()
                         .anyRequest().authenticated())
                 .httpBasic(org.springframework.security.config.Customizer.withDefaults()).build();
     }

@@ -7,10 +7,53 @@ const add = (parent, tag, text, cls = '') => {
   parent.append(el);
   return el;
 };
+
 window.addEventListener('pageshow', (e) => {
   if (e.persisted) location.reload();
 });
+
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 10 });
+const THEME_KEY = 'dataana.theme';
+let currentTheme = 'light';
+
+function applyTheme(theme, persist = false) {
+  const next = theme === 'dark' ? 'dark' : 'light';
+  currentTheme = next;
+  document.documentElement.dataset.theme = next;
+  if (persist) {
+    try {
+      localStorage.setItem(THEME_KEY, next);
+    } catch {
+      // Ignore storage quota / privacy mode failures.
+    }
+  }
+  for (const id of ['theme-toggle', 'gate-theme-toggle']) {
+    const seg = $(id);
+    if (seg && seg.value !== next) seg.value = next;
+  }
+  requestAnimationFrame(() => {
+    window.LiquidGlass?.refreshBackdrops?.();
+    $('top-nav')?.moveTo?.($('top-nav').current ?? 0, true);
+  });
+}
+
+(function initTheme() {
+  let saved = null;
+  try {
+    saved = localStorage.getItem(THEME_KEY);
+  } catch {
+    saved = null;
+  }
+  applyTheme(saved === 'dark' ? 'dark' : 'light', false);
+  for (const id of ['theme-toggle', 'gate-theme-toggle']) {
+    const seg = $(id);
+    seg?.addEventListener('change', (e) => {
+      const val = e.detail?.value || seg.value;
+      applyTheme(val, true);
+    });
+  }
+})();
+
 const paths = {
   brand: 'M5 17v-6M12 17V4M19 17V8',
   fresh: 'M12 5v14M5 12h14',
@@ -24,6 +67,7 @@ const paths = {
   down: 'M6 9l6 6 6-6',
   cancel: 'M6 6h12v12H6z',
 };
+
 function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
@@ -33,19 +77,75 @@ function icon(name) {
   svg.append(path);
   return svg;
 }
+
+function getButtonLabelHost(el) {
+  return el?.querySelector?.('.lg-button__label') || el;
+}
+
+function setButtonText(el, text) {
+  if (!el) return;
+  const host = getButtonLabelHost(el);
+  const textSpan = host.querySelector?.('.btn-text');
+  if (textSpan) {
+    textSpan.textContent = text;
+    return;
+  }
+  const svgs = [...host.querySelectorAll(':scope > svg')];
+  host.replaceChildren();
+  const span = add(host, 'span', text, 'btn-text');
+  for (const s of svgs) host.append(s);
+  return span;
+}
+
 for (const name of Object.keys(paths)) {
   if (['down', 'submit'].includes(name)) continue;
-  document.querySelectorAll('#' + name + ',.' + name).forEach((el) => el.prepend(icon(name)));
+  document.querySelectorAll('#' + name + ',.' + name).forEach((el) => {
+    const host = getButtonLabelHost(el);
+    host.prepend(icon(name));
+  });
 }
-document.querySelector('.picker').append(icon('down'));
-$('mark').append(icon('brand'));
-$('ask').querySelector('.row').append(icon('submit'));
+document.querySelector('.picker')?.append(icon('down'));
+
+// Luminous Liquid Glass Orb Logo on empty workbench hero
+(function buildAgentOrb() {
+  const mark = $('mark');
+  if (!mark) return;
+  const orb = add(mark, 'div', '', 'agent-orb');
+  const core = add(orb, 'div', '', 'agent-orb-core');
+  core.append(icon('brand'));
+  if (window.LiquidGlass?.createGlass) {
+    window.LiquidGlass.createGlass(core, {
+      fit: true,
+      radius: 34,
+      refraction: 14,
+      bezel: 0.72,
+      curvature: 3,
+      chroma: 0.16,
+      specular: 0.75,
+      specularWidth: 2,
+    });
+  }
+})();
+
+// Enhance #submit with inline arrow icon while keeping exact textContent
+(function enhanceSubmitButton() {
+  const btn = $('submit');
+  if (!btn) return;
+  const host = getButtonLabelHost(btn);
+  const label = host.textContent.trim() || '开始分析';
+  host.replaceChildren();
+  add(host, 'span', label, 'btn-text');
+  host.append(icon('submit'));
+})();
+
+// Animated execution dot matrix
 for (let i = 0; i < 121; i++) {
   const dot = add($('matrix'), 'i');
   const r = Math.hypot((i % 11) - 5, Math.floor(i / 11) - 5);
   dot.style.opacity = String(0.08 + 0.85 * Math.exp(-((r - 3) ** 2)));
   dot.style.animationDelay = -r * 0.25 + 's';
 }
+
 function stage(type, payload) {
   const label = {
     status: payload.message ? finding(payload.message) : states[payload.state],
@@ -66,6 +166,7 @@ function stage(type, payload) {
   }
   $('state').textContent = $('goal').placeholder = label;
 }
+
 function chart(parent, rows, metric, title, partial = false) {
   const fig = add(parent, 'div', '', 'figure');
   const [now, prev] = [1, 2].map((i) => rows.reduce((sum, r) => sum + r[i], 0));
@@ -79,6 +180,7 @@ function chart(parent, rows, metric, title, partial = false) {
     total,
     'span',
     prev === 0 ? '基期为零' : (diff > 0 ? '+' : '') + ((100 * diff) / prev).toFixed(2) + '%',
+    diff > 0 ? 'is-up' : diff < 0 ? 'is-down' : '',
   );
   add(
     info,
@@ -165,6 +267,7 @@ function chart(parent, rows, metric, title, partial = false) {
   }
   return fig;
 }
+
 chart(
   $('sample'),
   [
@@ -175,6 +278,7 @@ chart(
   'GMV',
   '2026-12-20 vs 2026-12-19',
 );
+
 const states = {
   QUEUED: '排队中',
   RUNNING: '分析中',
@@ -186,10 +290,12 @@ const states = {
   TIMED_OUT: '已超时',
   PARTIAL: '部分完成',
 };
+
 const examples = {
   ecommerce: '12 月 20 日的 GMV 比前一天少了多少？哪个地区变化最大？',
   saas: '对比 11 月末和 12 月 20 日，哪些套餐影响了 MRR？',
 };
+
 let auth = '',
   session,
   run,
@@ -198,13 +304,29 @@ let auth = '',
   timer,
   generation = 0,
   listing = 0;
+
+function notify(message, isError = false) {
+  if (window.LiquidGlass?.toast) {
+    window.LiquidGlass.toast(message, {
+      icon: isError ? 'alert' : 'check',
+      duration: isError ? 4600 : 3200,
+      tone: currentTheme === 'dark' ? 'dark' : 'light',
+      backdrop: '#lg-ambient',
+    });
+    return;
+  }
+  $('error').hidden = false;
+  $('error').textContent = message;
+  clearTimeout(timer);
+  timer = setTimeout(() => ($('error').hidden = true), isError ? 5000 : 3400);
+}
+
 function warn(e) {
   if (e.name === 'AbortError') return;
-  $('error').hidden = false;
-  $('error').textContent = e instanceof TypeError ? '网络连接失败，请重试。' : e.message;
-  clearTimeout(timer);
-  timer = setTimeout(() => ($('error').hidden = true), 5000);
+  const msg = e instanceof TypeError ? '网络连接失败，请重试。' : e.message;
+  notify(msg, true);
 }
+
 async function api(path = '', body, signal, cursor) {
   const headers = { Authorization: auth, 'X-Requested-With': 'XMLHttpRequest' };
   if (body) headers['Content-Type'] = 'application/json';
@@ -227,6 +349,7 @@ async function api(path = '', body, signal, cursor) {
     );
   return cursor == null ? r.json() : r;
 }
+
 async function historyPage(start = 0) {
   const ticket = ++listing,
     list = await api('?offset=' + start);
@@ -258,6 +381,7 @@ async function historyPage(start = 0) {
   offset = start + list.length;
   $('more').hidden = list.length < 50;
 }
+
 function clearRun() {
   generation++;
   document.body.className = 'empty';
@@ -278,43 +402,83 @@ function clearRun() {
   $('domain').disabled = $('ask').hidden = $('example').hidden = false;
   $('title').textContent = '想分析什么问题？';
   $('prompt').textContent = '分析问题';
-  $('submit').textContent = '开始分析';
+  setButtonText($('submit'), '开始分析');
   $('domain').onchange();
   window.scrollTo(0, 0);
+  requestAnimationFrame(() => window.LiquidGlass?.refreshSurfaces?.());
 }
+
 $('domain').onchange = () => {
   $('goal').placeholder =
     examples[$('domain').value] || '例如：分析最近7天销售额下降的原因，并拆解核心渠道与品类';
   session = crypto.randomUUID();
 };
+
 $('fresh').onclick = $('reset').onclick = () => {
   window.PlatformUI?.switchView('workbench');
   clearRun();
 };
+
 $('example').onclick = () => {
   $('goal').value = $('goal').placeholder;
   $('goal').focus();
 };
+
+// Quick prompt chips on empty workbench
+document.querySelectorAll('.quick-chip').forEach((chip) => {
+  chip.addEventListener('click', () => {
+    const dom = chip.dataset.domain;
+    if (dom && [...$('domain').options].some((o) => o.value === dom)) {
+      $('domain').value = dom;
+      $('domain').onchange();
+    }
+    $('goal').value = chip.dataset.prompt || '';
+    $('goal').focus();
+  });
+});
+
+// Liquid Glass scenario dropdown menu
+$('scenario-menu')?.addEventListener('select', (e) => {
+  const val = e.detail?.value;
+  if (val === 'ecommerce:gmv') {
+    $('domain').value = 'ecommerce';
+    $('domain').onchange();
+    $('goal').value = examples.ecommerce;
+  } else if (val === 'saas:mrr') {
+    $('domain').value = 'saas';
+    $('domain').onchange();
+    $('goal').value = examples.saas;
+  } else {
+    $('goal').value = '分析当前数据源核心指标趋势与主要异常驱动因素，并给出可执行优化建议';
+  }
+  $('goal').focus();
+});
+
 $('menu').onclick = () => {
   $('side').classList.add('open');
+  requestAnimationFrame(() => window.LiquidGlass?.refreshSurfaces?.());
   $('closeMenu').focus();
 };
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('side').classList.contains('open')) {
     $('closeMenu').click();
     $('menu').focus();
   }
 });
+
 document.addEventListener('pointerdown', (e) => {
   if (!$('side').contains(e.target)) $('side').classList.remove('open');
 });
+
 $('closeMenu').onclick = () => $('side').classList.remove('open');
 $('logout').onclick = () => location.reload();
 $('more').onclick = () => historyPage(offset).catch(warn);
+
 $('login').onsubmit = async (e) => {
   e.preventDefault();
-  const button = e.submitter;
-  button.disabled = true;
+  const button = e.submitter || $('login-submit');
+  if (button) button.disabled = true;
   try {
     const bytes = new TextEncoder().encode($('user').value + ':' + $('password').value);
     $('password').value = '';
@@ -325,13 +489,18 @@ $('login').onsubmit = async (e) => {
     $('desk').hidden = false;
     clearRun();
     window.PlatformUI?.onLogin();
+    requestAnimationFrame(() => {
+      window.LiquidGlass?.refreshSurfaces?.();
+      $('top-nav')?.moveTo?.($('top-nav').current ?? 0, true);
+    });
   } catch (e) {
     auth = '';
     warn(e);
   } finally {
-    button.disabled = false;
+    if (button) button.disabled = false;
   }
 };
+
 // Localize only known deterministic report templates. Preserve arbitrary model output.
 function finding(text) {
   return text
@@ -355,13 +524,14 @@ function finding(text) {
       '数值源自服务端校验的只读查询。相关性不代表因果关系。',
     );
 }
+
 function report(data) {
   const root = $('report'),
     cards = data.evidenceCards || [];
   root.replaceChildren();
 
   let renderedCompChart = false;
-  cards.forEach((c, i) => {
+  cards.forEach((c) => {
     const cols = c.columns.map((x) => x.toLowerCase());
     if (
       ['current_gmv', 'current_mrr'].includes(cols[1]) &&
@@ -376,7 +546,9 @@ function report(data) {
   });
   if (!renderedCompChart && Array.isArray(data.chartSpecs) && data.chartSpecs.length) {
     for (const spec of data.chartSpecs.slice(0, 2)) {
-      const pts = Array.isArray(spec.series) ? spec.series.filter((p) => Number.isFinite(Number(p.y))) : [];
+      const pts = Array.isArray(spec.series)
+        ? spec.series.filter((p) => Number.isFinite(Number(p.y)))
+        : [];
       if (!pts.length) continue;
       const box = add(root, 'div', '', 'generic-chart');
       add(box, 'h3', spec.title || '数据可视化');
@@ -391,13 +563,15 @@ function report(data) {
       }
     }
   }
+
+  const bodyCard = add(root, 'div', '', 'report-solid-card');
   const groups = new Map();
 
-  add(root, 'p', data.executiveSummary || data.rawFallbackText);
+  add(bodyCard, 'p', data.executiveSummary || data.rawFallbackText, 'report-summary');
   for (const c of data.conclusions || []) {
     const key = (c.evidenceIds || []).join(',');
     const first = !groups.has(key);
-    if (first) groups.set(key, add(root, 'div', '', 'group'));
+    if (first) groups.set(key, add(bodyCard, 'div', '', 'group'));
     const group = groups.get(key);
     const refs = first ? add(group, 'div', '', 'refs') : null;
     const p = add(group, 'p', c.statement === data.executiveSummary ? '' : finding(c.statement));
@@ -414,7 +588,7 @@ function report(data) {
       }
   }
   for (const [i, c] of cards.entries()) {
-    const part = add(root, 'section');
+    const part = add(bodyCard, 'section');
     part.id = 'card' + i;
     part.tabIndex = -1;
     add(part, 'h2', '证据 ' + (i + 1) + '　' + c.title);
@@ -440,23 +614,23 @@ function report(data) {
     }
   }
   if (Array.isArray(data.recommendations) && data.recommendations.length) {
-    const recBox = add(root, 'div', '', 'report-recs');
+    const recBox = add(bodyCard, 'div', '', 'report-recs');
     add(recBox, 'h3', '优化建议');
     const ul = add(recBox, 'ul');
     for (const r of data.recommendations) add(ul, 'li', r);
   }
   if (run?.runId && window.PlatformUI) {
-    window.PlatformUI.attachReportActions(root, run);
+    window.PlatformUI.attachReportActions(bodyCard, run);
   }
   for (const item of [
     ...(data.assumptions || []),
     ...(data.dataGaps || []),
     data.disclaimer,
   ].filter(Boolean))
-    add(root, 'p', finding(item));
+    add(bodyCard, 'p', finding(item), 'report-footnote');
   if (data.stopReason)
     add(
-      root,
+      bodyCard,
       'small',
       '结束原因　' +
         ({
@@ -467,6 +641,7 @@ function report(data) {
         }[data.stopReason] || data.stopReason),
     );
 }
+
 function openRun(item) {
   window.PlatformUI?.switchView('workbench');
   clearRun();
@@ -489,8 +664,10 @@ function openRun(item) {
   $('progress').open = false;
   $('progress').querySelector('summary').textContent = '执行记录';
   for (const b of $('history').children) b.classList.toggle('active', b.dataset.id === run.runId);
+  requestAnimationFrame(() => window.LiquidGlass?.refreshSurfaces?.());
   watch('/' + item.runId, controller.signal);
 }
+
 async function watch(path, signal) {
   let cursor = 0,
     question = '',
@@ -559,9 +736,10 @@ async function watch(path, signal) {
         $('ask').hidden = false;
         $('prompt').textContent = waiting ? question || '请补充信息' : '继续追问';
         $('goal').placeholder = waiting ? '输入补充信息' : '沿用当前会话的分析条件';
-        $('submit').textContent = waiting ? '提交补充' : '追问';
+        setButtonText($('submit'), waiting ? '提交补充' : '追问');
         if (run.report) report(run.report);
         historyPage().catch(warn);
+        requestAnimationFrame(() => window.LiquidGlass?.refreshSurfaces?.());
         return;
       }
     } catch (e) {
@@ -572,6 +750,7 @@ async function watch(path, signal) {
     delay = Math.min(delay * 2, 8000);
   }
 }
+
 async function mutate(action) {
   const current = generation,
     goal = $('goal').value.trim();
@@ -599,19 +778,25 @@ async function mutate(action) {
     $('submit').disabled = $('cancel').disabled = false;
   }
 }
+
 $('ask').onsubmit = (e) => {
   e.preventDefault();
   mutate(run?.state === 'WAITING_USER' ? 'clarify' : '');
 };
+
 $('cancel').onclick = () => mutate('cancel');
+
 window.DataAgentBridge = {
   getAuth: () => auth,
   warn,
+  notify,
   openRun,
   historyPage,
   number,
   states,
   clearRun,
+  getTheme: () => currentTheme,
+  setTheme: (t) => applyTheme(t, true),
   setDomainOptions(list) {
     const sel = $('domain');
     const prev = sel.value;

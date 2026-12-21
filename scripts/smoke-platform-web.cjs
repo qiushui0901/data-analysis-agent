@@ -53,8 +53,10 @@ async function openTab(page, view, width) {
   if (width < 940) {
     await page.locator('#menu').click();
     await page.waitForSelector('#side.open');
+    await page.locator(`#side .plat-tab[data-view="${view}"]`).click();
+  } else {
+    await page.locator(`#top-nav .plat-tab[data-view="${view}"]`).click();
   }
-  await page.locator(`.plat-tab[data-view="${view}"]`).click();
   await page.waitForSelector(`#view-${view}:not([hidden])`);
   await page.waitForTimeout(250);
   await checkNoOverflow(page, `${view}@${width}`);
@@ -76,7 +78,7 @@ async function run(port) {
       if (m.type() === 'error') consoleErrors.push('1366:' + m.text());
     });
     page.on('response', (r) => {
-      if (r.status() >= 500) serverErrors.push(`1366:${r.status()} ${r.url()}`);
+      if (r.status() >= 400) serverErrors.push(`1366:${r.status()} ${r.url()}`);
     });
 
     await page.goto('http://127.0.0.1:' + port);
@@ -159,7 +161,7 @@ async function run(port) {
       if (m.type() === 'error') consoleErrors.push('390:' + m.text());
     });
     mobile.on('response', (r) => {
-      if (r.status() >= 500) serverErrors.push(`390:${r.status()} ${r.url()}`);
+      if (r.status() >= 400) serverErrors.push(`390:${r.status()} ${r.url()}`);
     });
 
     await mobile.goto('http://127.0.0.1:' + port);

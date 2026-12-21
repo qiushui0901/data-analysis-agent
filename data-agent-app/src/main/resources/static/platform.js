@@ -8,11 +8,32 @@
     if (parent) parent.append(node);
     return node;
   };
+
+  function lgBtn(parent, label, { tone = 'light', type = 'button', cls = '', radius = '12' } = {}) {
+    const host = document.createElement('lg-button');
+    host.setAttribute('tone', tone);
+    host.setAttribute('type', type);
+    host.setAttribute('radius', radius);
+    host.setAttribute('backdrop', '#lg-ambient');
+    if (cls) host.setAttribute('button-class', cls);
+    host.textContent = label;
+    if (parent) parent.append(host);
+    return host.button || host.querySelector('button') || host;
+  }
+
+  function setLgBtnText(btn, text) {
+    if (!btn) return;
+    const labelEl = btn.querySelector?.('.lg-button__label');
+    if (labelEl) labelEl.textContent = text;
+    else btn.textContent = text;
+  }
+
   const fmtNum = (v) =>
     v == null || Number.isNaN(Number(v)) ? '—' : window.DataAgentBridge.number.format(Number(v));
   const fmtPct = (v) => (v == null || Number.isNaN(Number(v)) ? '—' : Number(v).toFixed(1) + '%');
   const fmtUsd = (v) => (v == null || Number.isNaN(Number(v)) ? '$0.0000' : '$' + Number(v).toFixed(4));
 
+  const VIEWS = ['workbench', 'datasources', 'models', 'traces', 'benchmarks'];
   const VIEW_TITLES = {
     workbench: '分析工作台',
     datasources: '数据源与业务语义中心',
@@ -92,22 +113,16 @@
   }
 
   function showToast(msg, isError = false) {
-    if (isError) {
+    if (window.DataAgentBridge?.notify) {
+      window.DataAgentBridge.notify(msg, isError);
+    } else if (isError) {
       window.DataAgentBridge.warn(new Error(msg));
-    } else {
-      const box = $('error');
-      box.hidden = false;
-      box.textContent = msg;
-      setTimeout(() => {
-        if (box.textContent === msg) box.hidden = true;
-      }, 3600);
     }
   }
 
   function switchView(view) {
     state.activeView = view;
-    const views = ['workbench', 'datasources', 'models', 'traces', 'benchmarks'];
-    for (const v of views) {
+    for (const v of VIEWS) {
       const node = $('view-' + v);
       if (node) node.hidden = v !== view;
     }
@@ -115,16 +130,27 @@
     if (ctrl) ctrl.hidden = view !== 'workbench';
     const titleEl = $('view-title');
     if (titleEl) titleEl.textContent = VIEW_TITLES[view] || '分析工作台';
+
     document.querySelectorAll('.plat-tab').forEach((btn) => {
       const active = btn.dataset.view === view;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-selected', String(active));
+      if (active) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
     });
+
+    const topNav = $('top-nav');
+    const idx = VIEWS.indexOf(view);
+    if (topNav && idx >= 0 && typeof topNav.setCurrent === 'function') {
+      topNav.setCurrent(idx);
+    }
+
     $('side')?.classList.remove('open');
     if (view === 'datasources') loadDataSources().catch((e) => showToast(e.message, true));
     if (view === 'models') loadModels().catch((e) => showToast(e.message, true));
     if (view === 'traces') loadTraces().catch((e) => showToast(e.message, true));
     if (view === 'benchmarks') loadBenchmarks().catch((e) => showToast(e.message, true));
+    requestAnimationFrame(() => window.LiquidGlass?.refreshSurfaces?.());
   }
 
   document.querySelectorAll('.plat-tab').forEach((btn) => {
@@ -158,7 +184,11 @@
   function renderInlineFeedbackForm(container, runId, onDone) {
     container.replaceChildren();
     const form = el(container, 'form', '', 'pv-form');
-    const head = el(form, 'div', '对本次分析进行评价或提交口径纠错（纠错规则将自动写入经验库并在后续分析生效）');
+    const head = el(
+      form,
+      'div',
+      '对本次分析进行评价或提交口径纠错（纠错规则将自动写入经验库并在后续分析生效）',
+    );
     head.className = 'pv-sub';
     const grid = el(form, 'div', '', 'form-grid');
 
@@ -183,8 +213,7 @@
     tText.placeholder = '例如：统计 GMV 时需排除测试订单和已退款订单，按 PAID 状态统计。';
 
     const actions = el(form, 'div', '', 'pv-actions');
-    const sub = el(actions, 'button', '提交反馈', 'primary btn-sm');
-    sub.type = 'submit';
+    const sub = lgBtn(actions, '提交反馈', { tone: 'tinted', type: 'submit', cls: 'primary btn-sm' });
     const cancel = el(actions, 'button', '取消', 'btn-outline btn-sm');
     cancel.type = 'button';
     cancel.onclick = () => container.replaceChildren();
@@ -215,7 +244,10 @@
     const list = await req('/api/datasources');
     state.datasources = list || [];
     window.DataAgentBridge.setDomainOptions(state.datasources);
-    if (!keepSelected || (state.selectedDsId && !state.datasources.some((d) => d.datasourceId === state.selectedDsId))) {
+    if (
+      !keepSelected ||
+      (state.selectedDsId && !state.datasources.some((d) => d.datasourceId === state.selectedDsId))
+    ) {
       state.selectedDsId = null;
       state.selectedDsDetail = null;
     }
@@ -236,17 +268,20 @@
     const head = el(root, 'div', '', 'pv-head');
     const left = el(head, 'div');
     el(left, 'h1', '数据源与业务语义中心');
-    el(left, 'p', '管理 MySQL / PostgreSQL / 多表 CSV 只读数据源，并完成自动库表理解与业务语义确认。', 'pv-sub');
+    el(
+      left,
+      'p',
+      '管理 MySQL / PostgreSQL / 多表 CSV 只读数据源，并完成自动库表理解与业务语义确认。',
+      'pv-sub',
+    );
 
     const actions = el(head, 'div', '', 'pv-actions');
-    const addJdbcBtn = el(actions, 'button', '+ 连接 MySQL / PostgreSQL', 'btn-outline');
-    addJdbcBtn.type = 'button';
+    const addJdbcBtn = lgBtn(actions, '+ 连接 MySQL / PostgreSQL', { tone: 'light', cls: 'lg-act-btn' });
     addJdbcBtn.onclick = () => {
       state.dsFormMode = state.dsFormMode === 'jdbc' ? null : 'jdbc';
       renderDataSources();
     };
-    const addCsvBtn = el(actions, 'button', '+ 上传多表 CSV', 'primary');
-    addCsvBtn.type = 'button';
+    const addCsvBtn = lgBtn(actions, '+ 上传多表 CSV', { tone: 'tinted', cls: 'primary lg-act-btn' });
     addCsvBtn.onclick = () => {
       state.dsFormMode = state.dsFormMode === 'csv' ? null : 'csv';
       renderDataSources();
@@ -261,14 +296,24 @@
       el(grid, 'div', '暂无数据源，请点击右上角添加。', 'pv-empty');
     } else {
       for (const ds of state.datasources) {
-        const card = el(grid, 'div', '', 'item-card' + (ds.datasourceId === state.selectedDsId ? ' is-selected' : ''));
+        const card = el(
+          grid,
+          'div',
+          '',
+          'item-card' + (ds.datasourceId === state.selectedDsId ? ' is-selected' : ''),
+        );
         const top = el(card, 'div', '', 'item-top');
         const tWrap = el(top, 'div');
         el(tWrap, 'div', ds.name, 'item-title');
         const meta = el(tWrap, 'div', '', 'item-meta');
         el(meta, 'span', ds.sourceType, 'pill pill-blue');
         if (ds.builtin) el(meta, 'span', '内置示例', 'pill');
-        el(top, 'span', ds.status === 'CONNECTED' ? '已连接' : ds.status, ds.status === 'CONNECTED' ? 'pill pill-ok' : 'pill pill-err');
+        el(
+          top,
+          'span',
+          ds.status === 'CONNECTED' ? '已连接' : ds.status,
+          ds.status === 'CONNECTED' ? 'pill pill-ok' : 'pill pill-err',
+        );
 
         const stats = el(card, 'div', '', 'item-meta');
         el(stats, 'span', '表 ' + fmtNum(ds.tableCount));
@@ -298,7 +343,10 @@
           refBtn.type = 'button';
           refBtn.onclick = async () => {
             try {
-              const updated = await req('/api/datasources/' + encodeURIComponent(ds.datasourceId) + '/refresh', { method: 'POST', body: {} });
+              const updated = await req(
+                '/api/datasources/' + encodeURIComponent(ds.datasourceId) + '/refresh',
+                { method: 'POST', body: {} },
+              );
               state.selectedDsId = ds.datasourceId;
               state.selectedDsDetail = updated;
               await loadDataSources(true);
@@ -330,12 +378,18 @@
     if (state.selectedDsDetail) {
       renderSemanticInspector(root, state.selectedDsDetail);
     }
+    requestAnimationFrame(() => window.LiquidGlass?.refreshSurfaces?.());
   }
 
   function renderJdbcForm(root) {
     const form = el(root, 'form', '', 'pv-form');
     el(form, 'h2', '连接 MySQL / PostgreSQL 只读数据源');
-    el(form, 'p', '系统强制启用只读事务模式、SQL 白名单校验、查询超时与返回行数上限保护，数据库密码加密存储。', 'pv-sub');
+    el(
+      form,
+      'p',
+      '系统强制启用只读事务模式、SQL 白名单校验、查询超时与返回行数上限保护，数据库密码加密存储。',
+      'pv-sub',
+    );
 
     const grid = el(form, 'div', '', 'form-grid');
     const mkInput = (label, placeholder, type = 'text', def = '') => {
@@ -373,8 +427,7 @@
     const actions = el(form, 'div', '', 'pv-actions');
     const testBtn = el(actions, 'button', '测试连接', 'btn-outline');
     testBtn.type = 'button';
-    const saveBtn = el(actions, 'button', '保存并自动理解库表', 'primary');
-    saveBtn.type = 'submit';
+    const saveBtn = lgBtn(actions, '保存并自动理解库表', { tone: 'tinted', type: 'submit', cls: 'primary lg-act-btn' });
     const closeBtn = el(actions, 'button', '收起', 'btn-outline');
     closeBtn.type = 'button';
     closeBtn.onclick = () => {
@@ -397,8 +450,12 @@
       statusBox.replaceChildren();
       try {
         const res = await req('/api/datasources/test', { method: 'POST', body: payload() });
-        el(statusBox, 'div', (res.ok ? '连接成功' : '连接失败') + ' · ' + res.latencyMs + ' ms · ' + res.message,
-          'pv-status-msg ' + (res.ok ? 'is-ok' : 'is-err'));
+        el(
+          statusBox,
+          'div',
+          (res.ok ? '连接成功' : '连接失败') + ' · ' + res.latencyMs + ' ms · ' + res.message,
+          'pv-status-msg ' + (res.ok ? 'is-ok' : 'is-err'),
+        );
       } catch (err) {
         el(statusBox, 'div', err.message, 'pv-status-msg is-err');
       } finally {
@@ -428,7 +485,12 @@
   function renderCsvForm(root) {
     const form = el(root, 'form', '', 'pv-form');
     el(form, 'h2', '上传单文件或多文件 CSV 数据源');
-    el(form, 'p', '支持一次上传多张关联 CSV 表（每文件自动建表至隔离只读分析库），上传后自动识别实体、关联关系与候选指标。', 'pv-sub');
+    el(
+      form,
+      'p',
+      '支持一次上传多张关联 CSV 表（每文件自动建表至隔离只读分析库），上传后自动识别实体、关联关系与候选指标。',
+      'pv-sub',
+    );
 
     const grid = el(form, 'div', '', 'form-grid');
     const fName = el(grid, 'label', '数据源名称', 'pv-field');
@@ -444,10 +506,8 @@
 
     const statusBox = el(form, 'div');
     const actions = el(form, 'div', '', 'pv-actions');
-    const uploadBtn = el(actions, 'button', '上传并自动理解库表', 'primary');
-    uploadBtn.type = 'submit';
-    const demoBtn = el(actions, 'button', '一键导入 4 表新零售演示 CSV', 'btn-outline');
-    demoBtn.type = 'button';
+    const uploadBtn = lgBtn(actions, '上传并自动理解库表', { tone: 'tinted', type: 'submit', cls: 'primary lg-act-btn' });
+    const demoBtn = lgBtn(actions, '一键导入 4 表新零售演示 CSV', { tone: 'light', cls: 'lg-act-btn' });
     const closeBtn = el(actions, 'button', '收起', 'btn-outline');
     closeBtn.type = 'button';
     closeBtn.onclick = () => {
@@ -466,19 +526,23 @@
             files: [
               {
                 fileName: 'products.csv',
-                content: 'product_id,product_name,category,unit_price\nP1,Phone X,Electronics,1200\nP2,Earbuds Pro,Electronics,300\nP3,Running Shoes,Apparel,200\n',
+                content:
+                  'product_id,product_name,category,unit_price\nP1,Phone X,Electronics,1200\nP2,Earbuds Pro,Electronics,300\nP3,Running Shoes,Apparel,200\n',
               },
               {
                 fileName: 'orders.csv',
-                content: 'order_id,user_id,channel,order_date,amount,status\nO1,U1,short_video,2026-12-09,2400,PAID\nO2,U2,short_video,2026-12-10,3600,PAID\nO3,U3,short_video,2026-12-11,2400,PAID\nO4,U4,search_ads,2026-12-10,1200,PAID\nO5,U5,organic,2026-12-12,600,PAID\nO6,U6,short_video,2026-12-16,300,PAID\nO7,U7,search_ads,2026-12-17,1200,PAID\nO8,U8,organic,2026-12-18,600,PAID\nO9,U9,short_video,2026-12-19,200,REFUNDED\n',
+                content:
+                  'order_id,user_id,channel,order_date,amount,status\nO1,U1,short_video,2026-12-09,2400,PAID\nO2,U2,short_video,2026-12-10,3600,PAID\nO3,U3,short_video,2026-12-11,2400,PAID\nO4,U4,search_ads,2026-12-10,1200,PAID\nO5,U5,organic,2026-12-12,600,PAID\nO6,U6,short_video,2026-12-16,300,PAID\nO7,U7,search_ads,2026-12-17,1200,PAID\nO8,U8,organic,2026-12-18,600,PAID\nO9,U9,short_video,2026-12-19,200,REFUNDED\n',
               },
               {
                 fileName: 'order_items.csv',
-                content: 'item_id,order_id,product_id,quantity,line_amount\nI1,O1,P1,2,2400\nI2,O2,P1,3,3600\nI3,O3,P1,2,2400\nI4,O4,P1,1,1200\nI5,O5,P3,3,600\nI6,O6,P2,1,300\nI7,O7,P1,1,1200\nI8,O8,P3,3,600\nI9,O9,P3,1,200\n',
+                content:
+                  'item_id,order_id,product_id,quantity,line_amount\nI1,O1,P1,2,2400\nI2,O2,P1,3,3600\nI3,O3,P1,2,2400\nI4,O4,P1,1,1200\nI5,O5,P3,3,600\nI6,O6,P2,1,300\nI7,O7,P1,1,1200\nI8,O8,P3,3,600\nI9,O9,P3,1,200\n',
               },
               {
                 fileName: 'channel_traffic.csv',
-                content: 'traffic_date,channel,visits,converted_orders\n2026-12-10,short_video,2000,90\n2026-12-10,search_ads,800,30\n2026-12-10,organic,600,25\n2026-12-17,short_video,1950,23\n2026-12-17,search_ads,810,31\n2026-12-17,organic,610,26\n',
+                content:
+                  'traffic_date,channel,visits,converted_orders\n2026-12-10,short_video,2000,90\n2026-12-10,search_ads,800,30\n2026-12-10,organic,600,25\n2026-12-17,short_video,1950,23\n2026-12-17,search_ads,810,31\n2026-12-17,organic,610,26\n',
               },
             ],
           },
@@ -499,7 +563,12 @@
       e.preventDefault();
       if (!iFiles.files || !iFiles.files.length) {
         statusBox.replaceChildren();
-        el(statusBox, 'div', '请先选择至少一个 CSV 文件，或点击“一键导入 4 表新零售演示 CSV”。', 'pv-status-msg is-err');
+        el(
+          statusBox,
+          'div',
+          '请先选择至少一个 CSV 文件，或点击“一键导入 4 表新零售演示 CSV”。',
+          'pv-status-msg is-err',
+        );
         return;
       }
       uploadBtn.disabled = true;
@@ -533,11 +602,23 @@
     el(hLeft, 'h2', '自动库表理解与业务语义层 · ' + ds.name);
     const confirmedCount = items.filter((i) => i.status === 'CONFIRMED').length;
     const candCount = items.filter((i) => i.status === 'CANDIDATE').length;
-    el(hLeft, 'p', '仅状态为“已确认”的实体、表关联与业务指标会进入正式语义层并注入分析 Agent（已确认 ' + confirmedCount + ' / 待确认 ' + candCount + '）。', 'pv-sub');
+    el(
+      hLeft,
+      'p',
+      '仅状态为“已确认”的实体、表关联与业务指标会进入正式语义层并注入分析 Agent（已确认 ' +
+        confirmedCount +
+        ' / 待确认 ' +
+        candCount +
+        '）。',
+      'pv-sub',
+    );
 
     const hRight = el(head, 'div', '', 'pv-actions');
-    const confirmAllBtn = el(hRight, 'button', '一键确认全部候选语义', 'primary btn-sm');
-    confirmAllBtn.type = 'button';
+    const confirmAllBtn = lgBtn(hRight, '一键确认全部候选语义', {
+      tone: 'tinted',
+      cls: 'primary btn-sm',
+      radius: '10',
+    });
     confirmAllBtn.disabled = candCount === 0;
     confirmAllBtn.onclick = async () => {
       confirmAllBtn.disabled = true;
@@ -564,7 +645,6 @@
       renderNewSemanticForm(addHost, ds.datasourceId);
     };
 
-    // Semantic items list
     const typeLabel = { ENTITY: '业务实体', RELATION: '表关联关系', METRIC: '业务指标' };
     const statusMap = {
       CONFIRMED: ['已确认', 'pill-ok'],
@@ -587,10 +667,21 @@
         const okBtn = el(btns, 'button', '确认', 'primary btn-sm');
         okBtn.type = 'button';
         okBtn.onclick = async () => {
-          await req('/api/datasources/' + encodeURIComponent(ds.datasourceId) + '/semantic/' + encodeURIComponent(item.itemId), {
-            method: 'PUT',
-            body: { itemType: item.itemType, name: item.name, status: 'CONFIRMED', payload: item.payload || {} },
-          });
+          await req(
+            '/api/datasources/' +
+              encodeURIComponent(ds.datasourceId) +
+              '/semantic/' +
+              encodeURIComponent(item.itemId),
+            {
+              method: 'PUT',
+              body: {
+                itemType: item.itemType,
+                name: item.name,
+                status: 'CONFIRMED',
+                payload: item.payload || {},
+              },
+            },
+          );
           await selectDataSource(ds.datasourceId);
           showToast('已确认：' + item.name);
         };
@@ -605,17 +696,34 @@
         const rejBtn = el(btns, 'button', '拒绝', 'btn-danger btn-sm');
         rejBtn.type = 'button';
         rejBtn.onclick = async () => {
-          await req('/api/datasources/' + encodeURIComponent(ds.datasourceId) + '/semantic/' + encodeURIComponent(item.itemId), {
-            method: 'PUT',
-            body: { itemType: item.itemType, name: item.name, status: 'REJECTED', payload: item.payload || {} },
-          });
+          await req(
+            '/api/datasources/' +
+              encodeURIComponent(ds.datasourceId) +
+              '/semantic/' +
+              encodeURIComponent(item.itemId),
+            {
+              method: 'PUT',
+              body: {
+                itemType: item.itemType,
+                name: item.name,
+                status: 'REJECTED',
+                payload: item.payload || {},
+              },
+            },
+          );
           await selectDataSource(ds.datasourceId);
         };
       }
 
       const p = item.payload || {};
       if (p.description) el(box, 'div', p.description, 'pv-sub');
-      if (p.expression) el(box, 'div', (p.table ? p.table + ' · ' : '') + p.expression + (p.unit ? ' (' + p.unit + ')' : ''), 'sem-expr');
+      if (p.expression)
+        el(
+          box,
+          'div',
+          (p.table ? p.table + ' · ' : '') + p.expression + (p.unit ? ' (' + p.unit + ')' : ''),
+          'sem-expr',
+        );
       if (p.joinCondition) el(box, 'div', p.joinCondition, 'sem-expr');
 
       if (state.editingSemId === item.itemId) {
@@ -623,12 +731,15 @@
       }
     }
 
-    // Schema & Sample Preview
-    const schHead = el(wrap, 'div', '', 'pv-card-head');
+    const schHead = el(wrap, 'div', '', 'pv-card-head pv-section-gap');
     el(schHead, 'h2', '库表结构与安全采样预览（每表最多 5 行）');
     for (const tbl of schema.tables || []) {
       const det = el(wrap, 'details');
-      el(det, 'summary', tbl.tableName + ' · ' + (tbl.columns?.length || 0) + ' 字段 · ' + fmtNum(tbl.rowCount) + ' 行');
+      el(
+        det,
+        'summary',
+        tbl.tableName + ' · ' + (tbl.columns?.length || 0) + ' 字段 · ' + fmtNum(tbl.rowCount) + ' 行',
+      );
       const colWrap = el(det, 'div', '', 'pv-table-wrap');
       const cTbl = el(colWrap, 'table');
       const cHead = el(cTbl, 'tr');
@@ -667,7 +778,12 @@
     iName.value = item.name || '';
     iName.required = true;
 
-    const fExpr = el(grid, 'label', item.itemType === 'RELATION' ? '关联条件 (JOIN)' : 'SQL 计算表达式 / 表名', 'pv-field');
+    const fExpr = el(
+      grid,
+      'label',
+      item.itemType === 'RELATION' ? '关联条件 (JOIN)' : 'SQL 计算表达式 / 表名',
+      'pv-field',
+    );
     const iExpr = el(fExpr, 'input');
     iExpr.value = item.itemType === 'RELATION' ? p.joinCondition || '' : p.expression || p.table || '';
 
@@ -690,10 +806,13 @@
       if (item.itemType === 'RELATION') p.joinCondition = iExpr.value.trim();
       else if (item.itemType === 'METRIC') p.expression = iExpr.value.trim();
       p.description = iDesc.value.trim();
-      await req('/api/datasources/' + encodeURIComponent(dsId) + '/semantic/' + encodeURIComponent(item.itemId), {
-        method: 'PUT',
-        body: { itemType: item.itemType, name: iName.value.trim(), status: 'CONFIRMED', payload: p },
-      });
+      await req(
+        '/api/datasources/' + encodeURIComponent(dsId) + '/semantic/' + encodeURIComponent(item.itemId),
+        {
+          method: 'PUT',
+          body: { itemType: item.itemType, name: iName.value.trim(), status: 'CONFIRMED', payload: p },
+        },
+      );
       state.editingSemId = null;
       await selectDataSource(dsId);
       showToast('语义定义已保存并生效');
@@ -768,17 +887,20 @@
     const head = el(root, 'div', '', 'pv-head');
     const left = el(head, 'div');
     el(left, 'h1', '模型管理中心');
-    el(left, 'p', '配置 OpenAI / Anthropic 兼容与本地模型，管理加密 API Key、角色路由 Fallback 链与实时 Token/成本监控。', 'pv-sub');
+    el(
+      left,
+      'p',
+      '配置 OpenAI / Anthropic 兼容与本地模型，管理加密 API Key、角色路由 Fallback 链与实时 Token/成本监控。',
+      'pv-sub',
+    );
     const actions = el(head, 'div', '', 'pv-actions');
-    const addBtn = el(actions, 'button', '+ 添加模型配置', 'primary');
-    addBtn.type = 'button';
+    const addBtn = lgBtn(actions, '+ 添加模型配置', { tone: 'tinted', cls: 'primary lg-act-btn' });
     addBtn.onclick = () => {
       state.editingModel = null;
       state.showModelForm = !state.showModelForm;
       renderModels();
     };
 
-    // Usage KPI strip
     const u = state.usage || {};
     const strip = el(root, 'div', '', 'kpi-strip');
     [
@@ -796,12 +918,16 @@
       renderModelForm(root, state.editingModel);
     }
 
-    // Model list
     const listCard = el(root, 'div', '', 'pv-card');
     const lcHead = el(listCard, 'div', '', 'pv-card-head');
     el(lcHead, 'h2', '已配置模型列表（API Key 服务端 AES-256-GCM 加密，仅展示脱敏掩码）');
     if (!state.models.length) {
-      el(listCard, 'div', '当前尚未配置自定义模型（默认使用内置演示模型运行）。点击右上角“+ 添加模型配置”接入真实 OpenAI/Anthropic/本地模型，保存后立即生效。', 'pv-empty');
+      el(
+        listCard,
+        'div',
+        '当前尚未配置自定义模型（默认使用内置演示模型运行）。点击右上角“+ 添加模型配置”接入真实 OpenAI/Anthropic/本地模型，保存后立即生效。',
+        'pv-empty',
+      );
     } else {
       const grid = el(listCard, 'div', '', 'pv-grid');
       for (const m of state.models) {
@@ -824,7 +950,10 @@
           el(
             card,
             'div',
-            '最近测试: ' + m.lastTestStatus + (m.lastTestLatencyMs != null ? ' (' + m.lastTestLatencyMs + ' ms)' : '') + (m.lastTestMessage ? ' · ' + m.lastTestMessage : ''),
+            '最近测试: ' +
+              m.lastTestStatus +
+              (m.lastTestLatencyMs != null ? ' (' + m.lastTestLatencyMs + ' ms)' : '') +
+              (m.lastTestMessage ? ' · ' + m.lastTestMessage : ''),
             'pv-sub',
           );
         }
@@ -835,7 +964,10 @@
         testBtn.onclick = async () => {
           testBtn.disabled = true;
           try {
-            const res = await req('/api/models/' + encodeURIComponent(m.modelId) + '/test', { method: 'POST', body: {} });
+            const res = await req('/api/models/' + encodeURIComponent(m.modelId) + '/test', {
+              method: 'POST',
+              body: {},
+            });
             await loadModels();
             showToast((res.ok ? '连接成功' : '测试失败') + ' (' + res.latencyMs + 'ms): ' + res.message, !res.ok);
           } catch (err) {
@@ -873,7 +1005,6 @@
       }
     }
 
-    // Role routing card
     const roleCard = el(root, 'div', '', 'pv-card');
     const rcHead = el(roleCard, 'div', '', 'pv-card-head');
     el(rcHead, 'h2', '任务角色路由与 Fallback 容灾链（实时热生效）');
@@ -882,7 +1013,7 @@
     const enabledModels = state.models.filter((m) => m.enabled);
 
     for (const role of state.roles) {
-      const row = el(roleForm, 'div', '', 'form-grid');
+      const row = el(roleForm, 'div', '', 'form-grid role-row');
       const fRole = el(row, 'div', ROLE_LABELS[role.roleName] || role.roleName, 'pv-field');
       el(fRole, 'small', '角色标识: ' + role.roleName);
 
@@ -905,9 +1036,13 @@
       sFb.value = (role.fallbackModelIds && role.fallbackModelIds[0]) || '';
       roleSelects.push({ roleName: role.roleName, sPrim, sFb });
     }
-    const rAct = el(roleForm, 'div', '', 'pv-actions');
-    const saveRoleBtn = el(rAct, 'button', '保存路由策略', 'primary btn-sm');
-    saveRoleBtn.type = 'submit';
+    const rAct = el(roleForm, 'div', '', 'pv-actions role-actions');
+    const saveRoleBtn = lgBtn(rAct, '保存路由策略', {
+      tone: 'tinted',
+      type: 'submit',
+      cls: 'primary btn-sm',
+      radius: '10',
+    });
     roleForm.onsubmit = async (e) => {
       e.preventDefault();
       saveRoleBtn.disabled = true;
@@ -927,7 +1062,6 @@
       }
     };
 
-    // Usage breakdown tables
     const uCard = el(root, 'div', '', 'pv-card');
     el(uCard, 'h2', 'Token 消耗与费用明细');
     renderUsageTable(uCard, '按模型统计', u.byModel || []);
@@ -947,10 +1081,11 @@
         el(tr, 'td', fmtUsd(r.estimatedCostUsd), 'num');
       }
     }
+    requestAnimationFrame(() => window.LiquidGlass?.refreshSurfaces?.());
   }
 
   function renderUsageTable(parent, title, rows) {
-    el(parent, 'p', title, 'pv-sub');
+    el(parent, 'p', title, 'pv-sub pv-table-title');
     if (!rows.length) {
       el(parent, 'div', '暂无调用记录', 'pv-empty');
       return;
@@ -958,7 +1093,9 @@
     const wrap = el(parent, 'div', '', 'pv-table-wrap');
     const tbl = el(wrap, 'table');
     const hr = el(tbl, 'tr');
-    ['维度', '调用次数', '错误数', '输入 Token', '输出 Token', '预估费用', '平均延迟'].forEach((h) => el(hr, 'th', h));
+    ['维度', '调用次数', '错误数', '输入 Token', '输出 Token', '预估费用', '平均延迟'].forEach((h) =>
+      el(hr, 'th', h),
+    );
     for (const r of rows) {
       const tr = el(tbl, 'tr');
       el(tr, 'td', r.key);
@@ -998,33 +1135,46 @@
     });
     sProv.value = existing?.providerType || 'openai_compatible';
 
-    const iUrl = mk('Base URL', existing?.baseUrl || 'https://api.openai.com/v1', 'url', 'https://api.openai.com/v1');
+    const iUrl = mk(
+      'Base URL',
+      existing?.baseUrl || 'https://api.openai.com/v1',
+      'url',
+      'https://api.openai.com/v1',
+    );
     iUrl.required = true;
     const iModel = mk('模型名称 (Model ID)', existing?.modelName || '', 'text', 'gpt-4o-mini');
     iModel.required = true;
-    const iKey = mk(existing ? 'API Key（留空则保持原加密密钥不变）' : 'API Key（加密存储）', '', 'password', 'sk-...');
+    const iKey = mk(
+      existing ? 'API Key（留空则保持原加密密钥不变）' : 'API Key（加密存储）',
+      '',
+      'password',
+      'sk-...',
+    );
     const iInP = mk('输入单价 ($ / 1M Tokens)', existing?.inputPricePerM ?? '1.0', 'number');
     iInP.step = '0.01';
     const iOutP = mk('输出单价 ($ / 1M Tokens)', existing?.outputPricePerM ?? '3.0', 'number');
     iOutP.step = '0.01';
     const iTo = mk('超时时间 (ms)', existing?.timeoutMs ?? '45000', 'number');
 
-    const checks = el(form, 'div', '', 'pv-checks');
-    const mkChk = (label, checked) => {
-      const l = el(checks, 'label');
-      const c = el(l, 'input');
-      c.type = 'checkbox';
-      c.checked = checked;
-      l.append(label);
-      return c;
+    const checks = el(form, 'div', '', 'pv-checks lg-switches');
+    const mkSwitch = (label, checked) => {
+      const sw = document.createElement('lg-switch');
+      sw.className = 'pv-lg-switch';
+      if (checked) sw.setAttribute('checked', '');
+      sw.textContent = label;
+      checks.append(sw);
+      return sw;
     };
-    const cStream = mkChk('支持流式输出 (Streaming)', existing ? existing.supportsStreaming : true);
-    const cJson = mkChk('支持 JSON 模式', existing ? existing.supportsJson : true);
-    const cTools = mkChk('支持工具调用 (Tools)', existing ? existing.supportsTools : true);
+    const cStream = mkSwitch('支持流式输出 (Streaming)', existing ? existing.supportsStreaming : true);
+    const cJson = mkSwitch('支持 JSON 模式', existing ? existing.supportsJson : true);
+    const cTools = mkSwitch('支持工具调用 (Tools)', existing ? existing.supportsTools : true);
 
     const actions = el(form, 'div', '', 'pv-actions');
-    const save = el(actions, 'button', existing ? '保存修改' : '创建模型', 'primary');
-    save.type = 'submit';
+    const save = lgBtn(actions, existing ? '保存修改' : '创建模型', {
+      tone: 'tinted',
+      type: 'submit',
+      cls: 'primary lg-act-btn',
+    });
     const cancel = el(actions, 'button', '取消', 'btn-outline');
     cancel.type = 'button';
     cancel.onclick = () => {
@@ -1044,9 +1194,9 @@
           modelName: iModel.value.trim(),
           apiKey: iKey.value,
           enabled: existing ? existing.enabled : true,
-          supportsStreaming: cStream.checked,
-          supportsJson: cJson.checked,
-          supportsTools: cTools.checked,
+          supportsStreaming: !!cStream.checked,
+          supportsJson: !!cJson.checked,
+          supportsTools: !!cTools.checked,
           inputPricePerM: Number(iInP.value) || 0,
           outputPricePerM: Number(iOutP.value) || 0,
           timeoutMs: Number(iTo.value) || 45000,
@@ -1090,9 +1240,13 @@
     const head = el(root, 'div', '', 'pv-head');
     const left = el(head, 'div');
     el(left, 'h1', 'Agent 运行轨迹 Trace');
-    el(left, 'p', '完整记录每次分析的意图识别、语义检索、多步规划、SQL 执行、归因计算、独立复核、Token 成本与用户纠错。', 'pv-sub');
-    const refBtn = el(head, 'button', '刷新轨迹', 'btn-outline');
-    refBtn.type = 'button';
+    el(
+      left,
+      'p',
+      '完整记录每次分析的意图识别、语义检索、多步规划、SQL 执行、归因计算、独立复核、Token 成本与用户纠错。',
+      'pv-sub',
+    );
+    const refBtn = lgBtn(head, '刷新轨迹', { tone: 'light', cls: 'lg-act-btn' });
     refBtn.onclick = () => loadTraces().catch((e) => showToast(e.message, true));
 
     if (!state.traces.length) {
@@ -1103,11 +1257,21 @@
     const layout = el(root, 'div', '', 'trace-layout');
     const listCol = el(layout, 'div', '', 'trace-list');
     for (const tr of state.traces) {
-      const btn = el(listCol, 'button', '', 'trace-run-btn' + (tr.runId === state.selectedTraceId ? ' is-active' : ''));
+      const btn = el(
+        listCol,
+        'button',
+        '',
+        'trace-run-btn' + (tr.runId === state.selectedTraceId ? ' is-active' : ''),
+      );
       btn.type = 'button';
       el(btn, 'strong', (tr.goal || '').slice(0, 44));
       const meta = el(btn, 'div', '', 'item-meta');
-      el(meta, 'span', window.DataAgentBridge.states[tr.state] || tr.state, tr.state === 'COMPLETED' ? 'pill pill-ok' : 'pill');
+      el(
+        meta,
+        'span',
+        window.DataAgentBridge.states[tr.state] || tr.state,
+        tr.state === 'COMPLETED' ? 'pill pill-ok' : 'pill',
+      );
       el(meta, 'span', tr.totalDurationMs + ' ms');
       el(meta, 'span', fmtNum(tr.totalTokens) + ' tok');
       btn.onclick = async () => {
@@ -1130,15 +1294,27 @@
     const cHead = el(card, 'div', '', 'pv-card-head');
     const chLeft = el(cHead, 'div');
     el(chLeft, 'h2', ov.goal);
-    el(chLeft, 'p', 'Run: ' + ov.runId + ' · 数据源: ' + ov.domainId + ' · 状态: ' + (window.DataAgentBridge.states[ov.state] || ov.state), 'pv-sub');
+    el(
+      chLeft,
+      'p',
+      'Run: ' +
+        ov.runId +
+        ' · 数据源: ' +
+        ov.domainId +
+        ' · 状态: ' +
+        (window.DataAgentBridge.states[ov.state] || ov.state),
+      'pv-sub',
+    );
 
     const chBtns = el(cHead, 'div', '', 'pv-actions');
-    const rerunBtn = el(chBtns, 'button', '重新执行', 'primary btn-sm');
-    rerunBtn.type = 'button';
+    const rerunBtn = lgBtn(chBtns, '重新执行', { tone: 'tinted', cls: 'primary btn-sm', radius: '10' });
     rerunBtn.onclick = async () => {
       rerunBtn.disabled = true;
       try {
-        const next = await req('/api/traces/' + encodeURIComponent(ov.runId) + '/rerun', { method: 'POST', body: {} });
+        const next = await req('/api/traces/' + encodeURIComponent(ov.runId) + '/rerun', {
+          method: 'POST',
+          body: {},
+        });
         window.DataAgentBridge.openRun(next);
       } catch (err) {
         showToast(err.message, true);
@@ -1177,9 +1353,12 @@
       el(k, 'strong', v);
     });
 
-    // Visual timeline
     const nodes = d.nodes || [];
-    const totalSpan = Math.max(ov.totalDurationMs || 1, ...nodes.map((n) => (n.startOffsetMs || 0) + (n.durationMs || 1)), 1);
+    const totalSpan = Math.max(
+      ov.totalDurationMs || 1,
+      ...nodes.map((n) => (n.startOffsetMs || 0) + (n.durationMs || 1)),
+      1,
+    );
     const tl = el(card, 'div', '', 'trace-timeline');
 
     for (const n of nodes) {
@@ -1188,7 +1367,12 @@
       const nl = el(nh, 'div', '', 'pv-actions');
       el(nl, 'span', '#' + n.seq + ' ' + (NODE_LABELS[n.nodeType] || n.nodeType), 'pill pill-blue');
       el(nl, 'strong', n.title);
-      el(nl, 'span', n.status, n.status === 'OK' ? 'pill pill-ok' : n.status === 'ERROR' ? 'pill pill-err' : 'pill pill-warn');
+      el(
+        nl,
+        'span',
+        n.status,
+        n.status === 'OK' ? 'pill pill-ok' : n.status === 'ERROR' ? 'pill pill-err' : 'pill pill-warn',
+      );
 
       const nr = el(nh, 'div', '', 'item-meta');
       el(nr, 'span', '+' + (n.startOffsetMs || 0) + 'ms · 耗时 ' + (n.durationMs || 0) + 'ms');
@@ -1249,6 +1433,7 @@
         el(box, 'div', fb.correctionText || '—');
       }
     }
+    requestAnimationFrame(() => window.LiquidGlass?.refreshSurfaces?.());
   }
 
   // ==================== 4. Benchmark Evaluation Center ====================
@@ -1256,7 +1441,9 @@
     const runs = await req('/api/benchmarks/runs');
     state.benchRuns = runs || [];
     if (!state.selectedBench && state.benchRuns.length) {
-      state.selectedBench = await req('/api/benchmarks/runs/' + encodeURIComponent(state.benchRuns[0].benchId));
+      state.selectedBench = await req(
+        '/api/benchmarks/runs/' + encodeURIComponent(state.benchRuns[0].benchId),
+      );
     }
     if (state.activeView === 'benchmarks') renderBenchmarks();
   }
@@ -1268,14 +1455,18 @@
     const head = el(root, 'div', '', 'pv-head');
     const left = el(head, 'div');
     el(left, 'h1', 'Agent 评测中心（100 题标准基准套件）');
-    el(left, 'p', '覆盖 8 大核心分析场景（基础指标、多表关联、时间趋势、异常归因、多轮追问、模糊澄清、错误恢复、权限隔离），量化追踪迭代效果。', 'pv-sub');
+    el(
+      left,
+      'p',
+      '覆盖 8 大核心分析场景（基础指标、多表关联、时间趋势、异常归因、多轮追问、模糊澄清、错误恢复、权限隔离），量化追踪迭代效果。',
+      'pv-sub',
+    );
 
     const actions = el(head, 'div', '', 'pv-actions');
-    const runBtn = el(actions, 'button', '运行 100 题标准评测', 'primary');
-    runBtn.type = 'button';
+    const runBtn = lgBtn(actions, '运行 100 题标准评测', { tone: 'tinted', cls: 'primary lg-act-btn' });
     runBtn.onclick = async () => {
       runBtn.disabled = true;
-      runBtn.textContent = '正在评测 100 题…';
+      setLgBtnText(runBtn, '正在评测 100 题…');
       try {
         const res = await req('/api/benchmarks/run', {
           method: 'POST',
@@ -1288,7 +1479,7 @@
         showToast(err.message, true);
       } finally {
         runBtn.disabled = false;
-        runBtn.textContent = '运行 100 题标准评测';
+        setLgBtnText(runBtn, '运行 100 题标准评测');
       }
     };
 
@@ -1313,13 +1504,21 @@
     const m = state.selectedBench.metrics || {};
     const strip = el(root, 'div', '', 'kpi-strip');
     [
-      ['综合通过率', fmtPct(m.overallPassRate) + ' (' + (m.passedCases || 0) + '/' + (m.totalCases || 0) + ')', m.overallPassRate >= 90 ? 'is-good' : ''],
+      [
+        '综合通过率',
+        fmtPct(m.overallPassRate) + ' (' + (m.passedCases || 0) + '/' + (m.totalCases || 0) + ')',
+        m.overallPassRate >= 90 ? 'is-good' : '',
+      ],
       ['基础查询准确率', fmtPct(m.basicQueryAccuracy), 'is-good'],
       ['SQL 执行成功率', fmtPct(m.sqlExecutionSuccessRate), 'is-good'],
       ['多轮上下文准确率', fmtPct(m.multiTurnContextAccuracy), 'is-good'],
       ['证据覆盖率', fmtPct(m.evidenceCoverageRate), 'is-good'],
       ['权限越权次数', fmtNum(m.permissionViolations), m.permissionViolations === 0 ? 'is-good' : 'is-warn'],
-      ['无证据关键结论数', fmtNum(m.unsupportedKeyConclusions), m.unsupportedKeyConclusions === 0 ? 'is-good' : 'is-warn'],
+      [
+        '无证据关键结论数',
+        fmtNum(m.unsupportedKeyConclusions),
+        m.unsupportedKeyConclusions === 0 ? 'is-good' : 'is-warn',
+      ],
       ['平均延迟 / Token', (m.avgLatencyMs || 0).toFixed(1) + 'ms · ' + Math.round(m.avgTokens || 0), ''],
     ].forEach(([label, val, cls]) => {
       const k = el(strip, 'div', '', 'kpi-card ' + cls);
@@ -1327,7 +1526,6 @@
       el(k, 'strong', val);
     });
 
-    // Category bar chart
     const catCard = el(root, 'div', '', 'pv-card');
     el(catCard, 'h2', '8 类评测场景通过率分布');
     for (const c of m.byCategory || []) {
@@ -1339,7 +1537,6 @@
       el(row, 'span', fmtPct(c.passRate), 'num');
     }
 
-    // 100-case detail table
     const casesCard = el(root, 'div', '', 'pv-card');
     const cHead = el(casesCard, 'div', '', 'pv-card-head');
     el(cHead, 'h2', '评测用例明细 (' + (state.selectedBench.cases?.length || 0) + ' 题)');
@@ -1357,20 +1554,27 @@
       renderBenchmarks();
     };
 
-    const passSel = el(filterRow, 'select', '', 'btn-outline btn-sm');
+    // Liquid Glass Segmented Control for Pass/Fail filter
+    const passSeg = document.createElement('lg-segmented');
+    passSeg.className = 'bench-pass-seg';
+    passSeg.setAttribute('value', state.benchFilterPass);
+    passSeg.setAttribute('label', '按评测结果筛选');
     [
       ['ALL', '全部状态'],
       ['PASS', '仅通过'],
       ['FAIL', '仅未通过'],
     ].forEach(([v, l]) => {
-      const o = el(passSel, 'option', l);
-      o.value = v;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.value = v;
+      b.textContent = l;
+      passSeg.append(b);
     });
-    passSel.value = state.benchFilterPass;
-    passSel.onchange = () => {
-      state.benchFilterPass = passSel.value;
+    filterRow.append(passSeg);
+    passSeg.addEventListener('change', (e) => {
+      state.benchFilterPass = e.detail?.value || passSeg.value;
       renderBenchmarks();
-    };
+    });
 
     const filtered = (state.selectedBench.cases || []).filter((cs) => {
       if (state.benchFilterCat !== 'ALL' && cs.category !== state.benchFilterCat) return false;
@@ -1393,6 +1597,7 @@
       el(tr, 'td', cs.latencyMs + ' ms', 'num');
       el(tr, 'td', cs.note || '—');
     }
+    requestAnimationFrame(() => window.LiquidGlass?.refreshSurfaces?.());
   }
 
   window.PlatformUI = {

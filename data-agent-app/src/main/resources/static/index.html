@@ -1,94 +1,278 @@
 <!doctype html>
-<html lang="zh-Hans">
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <meta
-    http-equiv="Content-Security-Policy"
-    content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
-  />
-  <title>DataAnaAgent · 分析工作台</title>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="stylesheet" href="/app.css" />
-  <script defer src="/app.js"></script>
-  <script defer src="/platform.js"></script>
+<html lang="zh-Hans" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>DataAnaAgent · 智能数据分析工作台</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link id="liquid-glass-components" rel="stylesheet" href="/vendor/liquidglass/components.css" />
+    <link rel="stylesheet" href="/app.css" />
+    <script type="module" src="/vendor/liquidglass/boot.js"></script>
+    <script defer src="/app.js"></script>
+    <script defer src="/platform.js"></script>
+  </head>
   <body>
+    <div id="lg-ambient" aria-hidden="true"></div>
+    <div id="lg-ambient-glow" aria-hidden="true"></div>
+
     <section id="gate">
-      <form id="login" autocomplete="off">
-        <strong class="brand">DataAnaAgent</strong>
-        <h1>登录分析工作台</h1>
-        <label>账号<input id="user" required placeholder="demo" /></label>
-        <label>密码<input id="password" required type="password" autocomplete="off" /></label>
-        <button class="primary">登录</button>
-        <small>本地演示密码见启动终端。</small>
-      </form>
-      <section id="preview">
-        <small>电商示例　/　2026 年 12 月 20 日</small>
-        <h1>按地区对比成交额</h1>
-        <div id="sample"></div>
-        <small>数据源　orders · 仅统计已支付订单</small>
-      </section>
+      <div class="gate-toolbar">
+        <lg-segmented id="gate-theme-toggle" class="theme-segmented" value="light" label="界面主题">
+          <button type="button" value="light">冰川亮色</button>
+          <button type="button" value="dark">深海暗色</button>
+        </lg-segmented>
+      </div>
+      <div class="gate-stage">
+        <lg-panel
+          class="login-panel"
+          tone="light"
+          radius="28"
+          blur="3"
+          refraction="22"
+          bezel="0.28"
+          specular="0.55"
+          backdrop="#lg-ambient"
+        >
+          <form id="login" autocomplete="off">
+            <div class="brand-lockup">
+              <strong class="brand">DataAnaAgent</strong>
+              <span class="version-pill">v0.4</span>
+            </div>
+            <div class="login-heading">
+              <h1>登录分析工作台</h1>
+              <p class="login-sub">连接多源只读数据与智能体语义引擎，秒级生成可核验的归因报告。</p>
+            </div>
+            <label>账号<input id="user" required placeholder="demo" /></label>
+            <label>密码<input id="password" required type="password" autocomplete="off" /></label>
+            <lg-button
+              class="login-submit-wrap"
+              tone="tinted"
+              type="submit"
+              button-id="login-submit"
+              button-class="primary"
+              radius="16"
+              backdrop="#lg-ambient"
+              >登录</lg-button
+            >
+            <small>本地演示密码见启动终端。</small>
+          </form>
+        </lg-panel>
+
+        <lg-panel
+          id="preview-panel"
+          class="preview-panel"
+          tone="light"
+          radius="28"
+          blur="3"
+          refraction="20"
+          bezel="0.24"
+          specular="0.5"
+          backdrop="#lg-ambient"
+        >
+          <section id="preview">
+            <div class="preview-meta">
+              <span class="preview-badge">实时归因预览</span>
+              <small>电商示例　/　2026 年 12 月 20 日</small>
+            </div>
+            <h1>按地区对比成交额</h1>
+            <div id="sample"></div>
+            <small class="preview-foot">数据源　orders · 仅统计已支付订单 · 全程只读 SQL 核验</small>
+          </section>
+        </lg-panel>
+      </div>
     </section>
+
     <div id="desk" hidden>
-      <aside id="side">
-        <header>
-          <strong class="brand">DataAnaAgent</strong
-          ><button class="mobile" id="closeMenu">关闭</button>
-        </header>
-        <div class="plat-nav" role="tablist" aria-label="平台功能导航">
-          <button type="button" class="plat-tab is-active" data-view="workbench" role="tab" aria-selected="true">分析工作台</button>
-          <button type="button" class="plat-tab" data-view="datasources" role="tab" aria-selected="false">数据源与语义</button>
-          <button type="button" class="plat-tab" data-view="models" role="tab" aria-selected="false">模型管理中心</button>
-          <button type="button" class="plat-tab" data-view="traces" role="tab" aria-selected="false">运行轨迹 Trace</button>
-          <button type="button" class="plat-tab" data-view="benchmarks" role="tab" aria-selected="false">评测中心</button>
-        </div>
-        <button id="fresh">新建分析</button>
-        <small>历史分析</small>
-        <nav aria-label="历史分析" id="history"></nav>
-        <button id="more" hidden>加载更多</button>
-        <footer><span id="identity"></span><button id="logout">退出</button></footer>
+      <aside id="side" aria-label="历史与快捷侧栏">
+        <lg-panel
+          class="side-glass"
+          tone="light"
+          radius="24"
+          blur="4"
+          refraction="18"
+          bezel="0.22"
+          specular="0.5"
+          backdrop="#lg-ambient"
+        >
+          <div class="side-inner">
+            <header class="side-head">
+              <strong class="brand">DataAnaAgent</strong
+              ><button type="button" class="mobile icon-btn" id="closeMenu">关闭</button>
+            </header>
+
+            <div class="mobile-plat-nav" role="tablist" aria-label="移动端平台功能导航">
+              <button type="button" class="plat-tab is-active" data-view="workbench" role="tab" aria-selected="true">分析工作台</button>
+              <button type="button" class="plat-tab" data-view="datasources" role="tab" aria-selected="false">数据源与语义</button>
+              <button type="button" class="plat-tab" data-view="models" role="tab" aria-selected="false">模型管理中心</button>
+              <button type="button" class="plat-tab" data-view="traces" role="tab" aria-selected="false">Agent Trace</button>
+              <button type="button" class="plat-tab" data-view="benchmarks" role="tab" aria-selected="false">评测中心</button>
+            </div>
+
+            <lg-button
+              class="fresh-wrap"
+              tone="light"
+              type="button"
+              button-id="fresh"
+              button-class="fresh-btn"
+              radius="14"
+              backdrop="#lg-ambient"
+              >新建分析</lg-button
+            >
+
+            <small class="side-section-label">历史分析</small>
+            <nav aria-label="历史分析" id="history"></nav>
+            <button type="button" id="more" hidden>加载更多</button>
+            <footer class="side-foot">
+              <span id="identity"></span>
+              <button type="button" id="logout">退出</button>
+            </footer>
+          </div>
+        </lg-panel>
       </aside>
+
       <main>
         <header id="workbench-header">
-          <button class="mobile" id="menu">历史</button><span class="workspace" id="view-title">分析工作台</span
-          ><button id="reset">新建分析</button>
-          <div class="row" id="workbench-controls">
-            <label class="picker"
-              ><select id="domain" aria-label="示例领域">
-                <option value="ecommerce">电商交易</option>
-                <option value="saas">SaaS 订阅</option>
-              </select></label
-            ><span id="state" role="status"></span><button id="cancel" hidden>取消分析</button>
+          <div class="header-left">
+            <button type="button" class="mobile icon-btn" id="menu">历史</button>
+            <span class="workspace" id="view-title">分析工作台</span>
+          </div>
+
+          <div class="header-center">
+            <lg-navbar
+              id="top-nav"
+              class="top-plat-nav"
+              tone="light"
+              backdrop="#lg-ambient"
+              aria-label="平台功能导航"
+            >
+              <button type="button" class="plat-tab is-active" data-view="workbench" role="tab" aria-selected="true" aria-current="page">分析工作台</button>
+              <button type="button" class="plat-tab" data-view="datasources" role="tab" aria-selected="false">数据源与语义</button>
+              <button type="button" class="plat-tab" data-view="models" role="tab" aria-selected="false">模型管理中心</button>
+              <button type="button" class="plat-tab" data-view="traces" role="tab" aria-selected="false">Agent Trace</button>
+              <button type="button" class="plat-tab" data-view="benchmarks" role="tab" aria-selected="false">评测中心</button>
+            </lg-navbar>
+          </div>
+
+          <div class="header-right">
+            <lg-segmented id="theme-toggle" class="theme-segmented" value="light" label="界面主题">
+              <button type="button" value="light">亮色</button>
+              <button type="button" value="dark">暗色</button>
+            </lg-segmented>
+            <button type="button" id="reset">新建分析</button>
           </div>
         </header>
+
+        <div class="workbench-subbar" id="workbench-controls">
+          <div class="subbar-left">
+            <label class="picker">
+              <select id="domain" aria-label="示例领域">
+                <option value="ecommerce">电商交易</option>
+                <option value="saas">SaaS 订阅</option>
+              </select>
+            </label>
+            <lg-menu id="scenario-menu" class="scenario-menu" label="快捷场景" backdrop="#lg-ambient">
+              <button type="button" value="ecommerce:gmv" data-domain="ecommerce">电商 GMV 区域同比归因</button>
+              <button type="button" value="saas:mrr" data-domain="saas">SaaS MRR 套餐变动分析</button>
+              <hr />
+              <button type="button" value="generic:funnel">多维度异常波动与转化排查</button>
+            </lg-menu>
+          </div>
+          <div class="subbar-right">
+            <span id="state" role="status"></span>
+            <button type="button" id="cancel" hidden>取消分析</button>
+          </div>
+        </div>
+
         <article id="view-workbench">
           <div id="mark" aria-hidden="true"></div>
           <h1 id="title"></h1>
+
           <section id="live" hidden>
-            <div id="matrix" aria-hidden="true"></div>
-            <div id="phases"></div>
+            <lg-panel
+              class="live-panel"
+              tone="light"
+              radius="24"
+              blur="3"
+              refraction="18"
+              bezel="0.22"
+              specular="0.5"
+              backdrop="#lg-ambient"
+            >
+              <div class="live-inner">
+                <div id="matrix" aria-hidden="true"></div>
+                <div class="live-copy">
+                  <span class="live-kicker">Agent 实时推理执行中</span>
+                  <div id="phases"></div>
+                </div>
+              </div>
+            </lg-panel>
           </section>
+
           <details id="progress" hidden>
             <summary>执行记录</summary>
             <ol id="steps"></ol>
           </details>
+
           <section id="report"></section>
+
           <form id="ask">
             <label id="prompt" for="goal">分析问题</label>
-            <div class="compose">
-              <textarea id="goal" required maxlength="2000" rows="2"></textarea>
-              <div class="row">
-                <button id="example" type="button">填入示例</button
-                ><button id="submit" class="primary">开始分析</button>
+            <lg-panel
+              class="compose"
+              tone="light"
+              radius="26"
+              blur="3"
+              refraction="20"
+              bezel="0.22"
+              specular="0.5"
+              backdrop="#lg-ambient"
+            >
+              <div class="compose-inner">
+                <textarea id="goal" required maxlength="2000" rows="2"></textarea>
+                <div class="row compose-actions">
+                  <button id="example" type="button" class="compose-secondary">填入示例</button>
+                  <lg-button
+                    class="submit-wrap"
+                    tone="tinted"
+                    type="submit"
+                    button-id="submit"
+                    button-class="primary"
+                    radius="capsule"
+                    backdrop="#lg-ambient"
+                    >开始分析</lg-button
+                  >
+                </div>
               </div>
-            </div>
+            </lg-panel>
           </form>
+
+          <div id="quick-prompts" class="quick-prompts" aria-label="快捷分析提示">
+            <button type="button" class="quick-chip" data-domain="ecommerce" data-prompt="12 月 20 日的 GMV 比前一天少了多少？哪个地区变化最大？">
+              <span class="chip-tag">电商</span>
+              <span>GMV 区域波动归因</span>
+            </button>
+            <button type="button" class="quick-chip" data-domain="saas" data-prompt="对比 11 月末和 12 月 20 日，哪些套餐影响了 MRR？">
+              <span class="chip-tag">SaaS</span>
+              <span>MRR 套餐拆解</span>
+            </button>
+            <button type="button" class="quick-chip" data-prompt="分析当前数据源的核心指标趋势与主要异常驱动因子">
+              <span class="chip-tag">通用</span>
+              <span>全维度异常诊断</span>
+            </button>
+          </div>
         </article>
+
         <section id="view-datasources" class="platform-view" hidden></section>
         <section id="view-models" class="platform-view" hidden></section>
         <section id="view-traces" class="platform-view" hidden></section>
         <section id="view-benchmarks" class="platform-view" hidden></section>
       </main>
     </div>
+
     <div role="alert" id="error" hidden></div>
   </body>
 </html>
