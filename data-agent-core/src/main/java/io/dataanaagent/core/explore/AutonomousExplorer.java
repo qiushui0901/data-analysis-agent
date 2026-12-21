@@ -42,6 +42,10 @@ public final class AutonomousExplorer {
         default void onToolSubmitted(int stepNo, String toolName, String remoteTicketId) {}
         default void onToolDone(int stepNo, String toolName, ToolResult result, EvidenceItem evidence) {}
         default void onClarify(String questionId, String missing, String question) {}
+        default void onDecision(int turn, ExplorationPlanner.Decision decision) {}
+        default void onReview(int turn, String toolName, ResultReviewer.ReviewOutcome outcome) {}
+        default void onSqlExecuted(int turn, int stepNo, String toolName, String sql, boolean repaired, ToolResult result, EvidenceItem evidence) {}
+        default void onModelChunk(int turn, String chunk) {}
     }
 
     private final ExplorationPlanner planner;
@@ -98,7 +102,8 @@ public final class AutonomousExplorer {
 
         ExplorationPlanner.Decision decision = planner.nextDecision(
                 execCtx.runId(), execCtx.domainContext(), state, allowedTools,
-                verifiedExperiences, budget, cancel, observer
+                verifiedExperiences, budget, cancel, observer,
+                chunk -> cb.onModelChunk(state.turns, chunk)
         );
         if (decision == null) {
             state.status = state.evidence.isEmpty() ? "FAILED" : "PARTIAL";
@@ -107,6 +112,13 @@ public final class AutonomousExplorer {
         }
 
         state.lastPlanningModelId = decision.modelId();
+        if (decision.hypothesis() != null && !decision.hypothesis().isBlank()) {
+            state.currentHypothesis = decision.hypothesis();
+        }
+        if (!decision.recommendations().isEmpty()) {
+            state.recommendations.addAll(decision.recommendations());
+        }
+        cb.onDecision(state.turns, decision);
         if (!decision.plan().isEmpty()) {
             state.pendingPlan.clear();
             state.pendingPlan.addAll(decision.plan());
@@ -252,7 +264,8 @@ public final class AutonomousExplorer {
                 state.draftSummary,
                 state.evidence,
                 state.assumptions,
-                state.dataGaps
+                state.dataGaps,
+                state.recommendations
         );
     }
 
@@ -302,6 +315,7 @@ public final class AutonomousExplorer {
                         execCtx.domainContext(), state.originalQuestion, toolName, candidateSql,
                         decision.purpose(), state.evidence, verifyCtx
                 );
+                cb.onReview(state.turns, toolName, review);
                 if (review.status() == ResultReviewer.ReviewStatus.NEED_CLARIFY) {
                     state.status = "WAITING_USER";
                     state.pendingQuestionId = UUID.randomUUID().toString();
@@ -352,6 +366,7 @@ public final class AutonomousExplorer {
 
         ToolResult result;
         String executedSql = args.get("sql") == null ? null : String.valueOf(args.get("sql"));
+        boolean repairedSql = false;
         if (executedSql != null) {
             ModelCallContext repairCtx = new ModelCallContext(
                     execCtx.runId(), state.turns, 3, planner.policyVersion(), "sql-repair-v1",
@@ -360,6 +375,7 @@ public final class AutonomousExplorer {
             ControlledSqlExecutor.SqlExecutionOutcome outcome = sqlExecutor.execute(
                     execCtx, tool, purpose, executedSql, repairCtx);
             result = outcome.toolResult();
+            repairedSql = outcome.repaired();
             if (outcome.executedSql() != null && !outcome.executedSql().isBlank()) {
                 executedSql = outcome.executedSql();
             }
@@ -398,6 +414,7 @@ public final class AutonomousExplorer {
             state.dataGaps.add("Tool '" + toolName + "' failed (" + result.errorCode() + "): " + result.errorMessage());
             state.trace.add("TOOL_FAILED: " + toolName + " -> " + result.errorCode());
         }
+        cb.onSqlExecuted(state.turns, stepNo, toolName, executedSql, repairedSql, result, evidence);
         cb.onToolDone(stepNo, toolName, result, evidence);
     }
 

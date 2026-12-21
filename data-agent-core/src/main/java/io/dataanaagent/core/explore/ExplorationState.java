@@ -21,8 +21,10 @@ public final class ExplorationState {
     public String originalQuestion;
     public String priorQuestion;
     public String clarifiedNote;
+    public String currentHypothesis;
     public Map<String, String> activeFilters = new LinkedHashMap<>();
     public List<String> confirmedMetrics = new ArrayList<>();
+    public List<String> recommendations = new ArrayList<>();
     public String status = "QUEUED";
     public String stopReason;
     public int turns;

@@ -52,13 +52,38 @@ public final class ExplorationPlanner {
             String missing,
             String question,
             String modelId,
-            Complexity complexity
+            Complexity complexity,
+            String hypothesis,
+            String planChangeReason,
+            List<String> recommendations
     ) {
         public Decision {
             arguments = arguments == null ? Map.of() : Map.copyOf(arguments);
             parallelSyncArgs = parallelSyncArgs == null ? Map.of() : Map.copyOf(parallelSyncArgs);
             templateParams = templateParams == null ? Map.of() : Map.copyOf(templateParams);
             plan = plan == null ? List.of() : List.copyOf(plan);
+            recommendations = recommendations == null ? List.of() : List.copyOf(recommendations);
+        }
+
+        public Decision(
+                String action,
+                String toolName,
+                String purpose,
+                Map<String, Object> arguments,
+                String parallelSyncTool,
+                Map<String, Object> parallelSyncArgs,
+                String templateId,
+                Map<String, String> templateParams,
+                List<String> plan,
+                String summary,
+                String missing,
+                String question,
+                String modelId,
+                Complexity complexity
+        ) {
+            this(action, toolName, purpose, arguments, parallelSyncTool, parallelSyncArgs,
+                    templateId, templateParams, plan, summary, missing, question, modelId, complexity,
+                    null, null, List.of());
         }
     }
 
@@ -94,6 +119,18 @@ public final class ExplorationPlanner {
                                  BudgetLedger budget,
                                  CancellationToken cancellationToken,
                                  ModelCallContext.ModelCallObserver observer) {
+        return nextDecision(runId, domainContext, state, tools, verifiedExperiences, budget, cancellationToken, observer, null);
+    }
+
+    public Decision nextDecision(String runId,
+                                 DomainContext domainContext,
+                                 ExplorationState state,
+                                 Collection<ToolDefinition> tools,
+                                 List<String> verifiedExperiences,
+                                 BudgetLedger budget,
+                                 CancellationToken cancellationToken,
+                                 ModelCallContext.ModelCallObserver observer,
+                                 java.util.function.Consumer<String> streamChunkSink) {
         Complexity complexity = classifyComplexity(state);
         ModelTaskType taskType = state.turns <= 1
                 ? (complexity == Complexity.COMPLEX ? ModelTaskType.ROOT_CAUSE_ANALYSIS : ModelTaskType.PLAN)
@@ -105,6 +142,9 @@ public final class ExplorationPlanner {
         runtimeCtx.put("evidenceCount", state.evidence.size());
         if (state.priorQuestion != null && !state.priorQuestion.isBlank()) {
             runtimeCtx.put("priorTurnQuestion", state.priorQuestion);
+        }
+        if (state.currentHypothesis != null && !state.currentHypothesis.isBlank()) {
+            runtimeCtx.put("currentHypothesis", state.currentHypothesis);
         }
         if (state.clarifiedNote != null && !state.clarifiedNote.isBlank()) {
             runtimeCtx.put("userClarification", state.clarifiedNote);
@@ -146,7 +186,7 @@ public final class ExplorationPlanner {
         ));
 
         ModelCallContext callCtx = new ModelCallContext(
-                runId, state.turns, 1, modelRouter.policyVersion(), assembled.promptVersion(),
+                runId, state.turns, 1, modelRouter.policyVersionForRun(runId), assembled.promptVersion(),
                 budget, null, cancellationToken, observer
         );
         String effort = switch (complexity) {
@@ -156,7 +196,17 @@ public final class ExplorationPlanner {
         };
         ModelRequest req = new ModelRequest(taskType, assembled.systemPrompt(), assembled.userPrompt(),
                 2048, DataClass.AGGREGATE, effort, 30_000);
-        ModelResponse resp = modelRouter.complete(taskType, callCtx, req);
+        ModelResponse resp;
+        if (streamChunkSink != null) {
+            try {
+                resp = modelRouter.stream(taskType, callCtx, req, streamChunkSink);
+            } catch (IllegalStateException noStreamingCandidate) {
+                // Gracefully fall back to non-streaming when routed model disables streaming
+                resp = modelRouter.complete(taskType, callCtx, req);
+            }
+        } else {
+            resp = modelRouter.complete(taskType, callCtx, req);
+        }
         Decision parsed = tryParse(resp.text(), resp.modelId(), complexity);
         if (parsed != null) {
             return parsed;
@@ -164,7 +214,7 @@ public final class ExplorationPlanner {
 
         // Single format correction attempt
         ModelCallContext fixCtx = new ModelCallContext(
-                runId, state.turns, 2, modelRouter.policyVersion(), assembled.promptVersion(),
+                runId, state.turns, 2, modelRouter.policyVersionForRun(runId), assembled.promptVersion(),
                 budget, null, cancellationToken, observer
         );
         ModelRequest fixReq = new ModelRequest(
@@ -215,6 +265,12 @@ public final class ExplorationPlanner {
                     if (!n.asText("").isBlank()) plan.add(n.asText());
                 }
             }
+            List<String> recommendations = new ArrayList<>();
+            if (root.path("recommendations").isArray()) {
+                for (JsonNode n : root.path("recommendations")) {
+                    if (!n.asText("").isBlank()) recommendations.add(n.asText().trim());
+                }
+            }
             return new Decision(
                     action,
                     tool,
@@ -229,7 +285,10 @@ public final class ExplorationPlanner {
                     blankToNull(root.path("missing").asText(null)),
                     blankToNull(root.path("question").asText(null)),
                     modelId,
-                    complexity
+                    complexity,
+                    blankToNull(root.path("hypothesis").asText(null)),
+                    blankToNull(root.path("planChangeReason").asText(null)),
+                    recommendations
             );
         } catch (Exception ex) {
             return null;

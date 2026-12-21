@@ -283,10 +283,14 @@ function clearRun() {
   window.scrollTo(0, 0);
 }
 $('domain').onchange = () => {
-  $('goal').placeholder = examples[$('domain').value];
+  $('goal').placeholder =
+    examples[$('domain').value] || '例如：分析最近7天销售额下降的原因，并拆解核心渠道与品类';
   session = crypto.randomUUID();
 };
-$('fresh').onclick = $('reset').onclick = clearRun;
+$('fresh').onclick = $('reset').onclick = () => {
+  window.PlatformUI?.switchView('workbench');
+  clearRun();
+};
 $('example').onclick = () => {
   $('goal').value = $('goal').placeholder;
   $('goal').focus();
@@ -320,6 +324,7 @@ $('login').onsubmit = async (e) => {
     $('gate').hidden = true;
     $('desk').hidden = false;
     clearRun();
+    window.PlatformUI?.onLogin();
   } catch (e) {
     auth = '';
     warn(e);
@@ -355,6 +360,7 @@ function report(data) {
     cards = data.evidenceCards || [];
   root.replaceChildren();
 
+  let renderedCompChart = false;
   cards.forEach((c, i) => {
     const cols = c.columns.map((x) => x.toLowerCase());
     if (
@@ -365,8 +371,26 @@ function report(data) {
       c.rows.every((r) => r.length === 3 && r.slice(1).every((v) => Number.isFinite(v) && v >= 0))
     ) {
       chart(root, c.rows, cols[1].slice(8).toUpperCase(), c.title, c.truncated);
+      renderedCompChart = true;
     }
   });
+  if (!renderedCompChart && Array.isArray(data.chartSpecs) && data.chartSpecs.length) {
+    for (const spec of data.chartSpecs.slice(0, 2)) {
+      const pts = Array.isArray(spec.series) ? spec.series.filter((p) => Number.isFinite(Number(p.y))) : [];
+      if (!pts.length) continue;
+      const box = add(root, 'div', '', 'generic-chart');
+      add(box, 'h3', spec.title || '数据可视化');
+      const maxVal = Math.max(...pts.map((p) => Math.abs(Number(p.y))), 1);
+      for (const pt of pts.slice(0, 10)) {
+        const row = add(box, 'div', '', 'gc-row');
+        add(row, 'span', String(pt.x ?? ''));
+        const track = add(row, 'div', '', 'gc-track');
+        const fill = add(track, 'div', '', 'gc-fill');
+        fill.style.width = Math.max(4, Math.min(100, (Math.abs(Number(pt.y)) / maxVal) * 100)) + '%';
+        add(row, 'span', number.format(Number(pt.y)), 'num');
+      }
+    }
+  }
   const groups = new Map();
 
   add(root, 'p', data.executiveSummary || data.rawFallbackText);
@@ -415,6 +439,15 @@ function report(data) {
       add(d, 'pre', c.sql);
     }
   }
+  if (Array.isArray(data.recommendations) && data.recommendations.length) {
+    const recBox = add(root, 'div', '', 'report-recs');
+    add(recBox, 'h3', '优化建议');
+    const ul = add(recBox, 'ul');
+    for (const r of data.recommendations) add(ul, 'li', r);
+  }
+  if (run?.runId && window.PlatformUI) {
+    window.PlatformUI.attachReportActions(root, run);
+  }
   for (const item of [
     ...(data.assumptions || []),
     ...(data.dataGaps || []),
@@ -435,6 +468,7 @@ function report(data) {
     );
 }
 function openRun(item) {
+  window.PlatformUI?.switchView('workbench');
   clearRun();
   controller = new AbortController();
   session = item.sessionId;
@@ -570,3 +604,25 @@ $('ask').onsubmit = (e) => {
   mutate(run?.state === 'WAITING_USER' ? 'clarify' : '');
 };
 $('cancel').onclick = () => mutate('cancel');
+window.DataAgentBridge = {
+  getAuth: () => auth,
+  warn,
+  openRun,
+  historyPage,
+  number,
+  states,
+  clearRun,
+  setDomainOptions(list) {
+    const sel = $('domain');
+    const prev = sel.value;
+    sel.replaceChildren();
+    add(sel, 'option', '电商交易').value = 'ecommerce';
+    add(sel, 'option', 'SaaS 订阅').value = 'saas';
+    for (const ds of list || []) {
+      if (ds.builtin) continue;
+      const opt = add(sel, 'option', ds.name + ' (' + ds.sourceType + ')');
+      opt.value = ds.datasourceId;
+    }
+    if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+  },
+};

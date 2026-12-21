@@ -30,6 +30,7 @@ public final class ModelRouter {
     private final ModelRegistry registry;
     private final UsageMonitor usageMonitor;
     private final Clock clock;
+    private volatile java.util.function.Function<String, ModelRegistry> runRegistryResolver;
 
     public ModelRouter(ModelRegistry registry, UsageMonitor usageMonitor, Clock clock) {
         this.registry = Objects.requireNonNull(registry, "registry");
@@ -45,8 +46,31 @@ public final class ModelRouter {
         this(registry, null, Clock.systemUTC());
     }
 
+    /**
+     * Optional dynamic resolver allowing per-run / per-tenant model registries to take effect
+     * immediately without restart while preserving the default fallback registry.
+     */
+    public void setRunRegistryResolver(java.util.function.Function<String, ModelRegistry> resolver) {
+        this.runRegistryResolver = resolver;
+    }
+
+    private ModelRegistry resolveRegistry(String runId) {
+        var resolver = this.runRegistryResolver;
+        if (resolver != null && runId != null) {
+            ModelRegistry dynamic = resolver.apply(runId);
+            if (dynamic != null && dynamic.isAvailable()) {
+                return dynamic;
+            }
+        }
+        return this.registry;
+    }
+
     public String policyVersion() {
         return registry.policyVersion();
+    }
+
+    public String policyVersionForRun(String runId) {
+        return resolveRegistry(runId).policyVersion();
     }
 
     public boolean isAvailable() {
@@ -75,7 +99,9 @@ public final class ModelRouter {
                 && (ctx.excludedModelId() == null || ctx.excludedModelId().isBlank())) {
             throw new IllegalArgumentException("VERIFY requires excludedModelId of the original planning model");
         }
-        ModelRegistry.Selection selection = registry.select(taskType, ctx.policyVersion(), ctx.runId());
+        ModelRegistry activeRegistry = resolveRegistry(ctx.runId());
+        String effectivePolicyVersion = (activeRegistry == this.registry) ? ctx.policyVersion() : activeRegistry.policyVersion();
+        ModelRegistry.Selection selection = activeRegistry.select(taskType, effectivePolicyVersion, ctx.runId());
         ModelException lastRetryable = null;
         int attempts = 0;
 
@@ -135,7 +161,7 @@ public final class ModelRouter {
                     ctx.callNo(),
                     attempts,
                     taskType.name(),
-                    ctx.policyVersion(),
+                    effectivePolicyVersion,
                     ctx.promptVersion(),
                             sha256(request.systemPrompt() + "\n" + request.userPrompt()),
                             target.capabilities().alias(),

@@ -51,6 +51,25 @@ public final class CsvH2TableLoader {
         return ds;
     }
 
+    public static DataSource loadCsvContents(String dbNameHint, java.util.Map<String, String> fileContents) throws IOException {
+        JdbcDataSource ds = new JdbcDataSource();
+        String safeHint = sanitizeIdentifier(dbNameHint == null ? "csv" : dbNameHint);
+        String dbName = "csvds_" + safeHint + "_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        ds.setURL("jdbc:h2:mem:" + dbName + ";DB_CLOSE_DELAY=-1");
+        ds.setUser("sa");
+        ds.setPassword("");
+        try (Connection conn = ds.getConnection()) {
+            for (var entry : fileContents.entrySet()) {
+                String tableName = sanitizeIdentifier(stripExtension(entry.getKey()));
+                List<String> lines = java.util.Arrays.asList(entry.getValue().split("\\r?\\n"));
+                loadCsvLines(conn, tableName, lines);
+            }
+        } catch (SQLException ex) {
+            throw new IOException("Failed loading CSV contents into H2", ex);
+        }
+        return ds;
+    }
+
     public static String sanitizeIdentifier(String raw) {
         String s = raw == null ? "table_1" : raw.trim().replace("\uFEFF", "").replaceAll("[^a-zA-Z0-9_]", "_").toLowerCase(Locale.ROOT);
         if (s.isEmpty() || Character.isDigit(s.charAt(0))) s = "t_" + s;
