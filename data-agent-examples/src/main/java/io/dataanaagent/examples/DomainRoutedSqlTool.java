@@ -27,8 +27,19 @@ public final class DomainRoutedSqlTool implements AgentTool {
     }
 
     public DomainRoutedSqlTool registerDomainDataSource(String domainId, DataSource dataSource) {
-        delegates.put(domainId, new JdbcReadOnlySqlTool("sql.query", "h2", dataSource, validator, 500, 15));
+        return registerDomainDataSource(domainId, "h2", dataSource, 500, 15);
+    }
+
+    public DomainRoutedSqlTool registerDomainDataSource(String domainId, String engineLabel, DataSource dataSource,
+                                                        int maxRows, int queryTimeoutSeconds) {
+        delegates.put(domainId, new JdbcReadOnlySqlTool("sql.query", engineLabel, dataSource, validator, maxRows, queryTimeoutSeconds));
         return this;
+    }
+
+    public void unregisterDomainDataSource(String domainId) {
+        if (domainId != null) {
+            delegates.remove(domainId);
+        }
     }
 
     @Override

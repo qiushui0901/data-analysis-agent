@@ -89,6 +89,18 @@ public final class AgentRuntime implements AutoCloseable {
         }
     }
 
+    public interface RunTraceHook {
+        default void onRunCreated(RunRecord run, Map<String, String> inheritedFilters, int reusedEvidenceCount) {}
+        default void onSemanticRetrieved(RunRecord run, DomainContext domainContext, List<String> experiences, long durationMs) {}
+        default void onDecision(RunRecord run, int turn, io.dataanaagent.core.explore.ExplorationPlanner.Decision decision, long startOffsetMs, long durationMs) {}
+        default void onReview(RunRecord run, int turn, String toolName, io.dataanaagent.core.evidence.ResultReviewer.ReviewOutcome outcome, long startOffsetMs, long durationMs) {}
+        default void onSqlExecuted(RunRecord run, int turn, int stepNo, String toolName, String sql, boolean repaired, ToolResult result, EvidenceItem evidence, long startOffsetMs, long durationMs) {}
+        default void onModelCall(RunRecord run, io.dataanaagent.spi.storage.ModelCallAuditRecord audit) {}
+        default void onClarify(RunRecord run, String questionId, String missing, String question, long startOffsetMs) {}
+        default void onRunFinished(RunRecord run, StructuredReport report, long totalDurationMs) {}
+        default void onError(RunRecord run, String stage, String errorMessage, long startOffsetMs) {}
+    }
+
     private final RunRepository repository;
     private final AutonomousExplorer explorer;
     private final Map<String, DomainProvider> domains;
@@ -104,6 +116,8 @@ public final class AgentRuntime implements AutoCloseable {
     private final Clock clock;
     private final Map<String, CancellationToken> activeTokens = new ConcurrentHashMap<>();
     private volatile SchedulerProvider scheduler;
+    private volatile RunTraceHook traceHook;
+    private volatile java.util.function.Supplier<String> policyVersionSupplier;
 
     public AgentRuntime(RunRepository repository,
                         AutonomousExplorer explorer,
@@ -118,7 +132,7 @@ public final class AgentRuntime implements AutoCloseable {
                         Clock clock) {
         this.repository = Objects.requireNonNull(repository, "repository");
         this.explorer = Objects.requireNonNull(explorer, "explorer");
-        this.domains = Map.copyOf(Objects.requireNonNull(domains, "domains"));
+        this.domains = new ConcurrentHashMap<>(Objects.requireNonNull(domains, "domains"));
         this.tools = tools == null ? Map.of() : Map.copyOf(tools);
         this.auth = auth == null ? AuthorizationProvider.allowAll() : auth;
         this.conversationManager = conversationManager;
@@ -133,6 +147,28 @@ public final class AgentRuntime implements AutoCloseable {
 
     public void attachScheduler(SchedulerProvider scheduler) {
         this.scheduler = scheduler;
+    }
+
+    public void registerDomain(DomainProvider provider) {
+        domains.put(provider.domainId(), provider);
+    }
+
+    public void unregisterDomain(String domainId) {
+        if (domainId != null) {
+            domains.remove(domainId);
+        }
+    }
+
+    public boolean hasDomain(String domainId) {
+        return domainId != null && domains.containsKey(domainId);
+    }
+
+    public void setTraceHook(RunTraceHook traceHook) {
+        this.traceHook = traceHook;
+    }
+
+    public void setPolicyVersionSupplier(java.util.function.Supplier<String> policyVersionSupplier) {
+        this.policyVersionSupplier = policyVersionSupplier;
     }
 
     public RunRecord createRun(CreateRunRequest req) {
@@ -185,6 +221,7 @@ public final class AgentRuntime implements AutoCloseable {
         Instant now = clock.instant();
         String runId = "run_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         String fingerprint = fingerprint(req);
+        String activePolicy = policyVersionSupplier != null ? policyVersionSupplier.get() : policyVersion;
 
         RunRecord draft = new RunRecord(
                 runId,
@@ -193,7 +230,7 @@ public final class AgentRuntime implements AutoCloseable {
                 req.sessionId(),
                 req.domainId(),
                 req.mode(),
-                policyVersion,
+                activePolicy,
                 req.clientRequestId(),
                 fingerprint,
                 candidateParentRunId,
@@ -220,6 +257,13 @@ public final class AgentRuntime implements AutoCloseable {
 
         // Publish and schedule strictly AFTER durable commit
         if (outcome.created()) {
+            if (traceHook != null) {
+                try {
+                    traceHook.onRunCreated(outcome.run(), initState.activeFilters, initState.evidence.size());
+                } catch (RuntimeException ignored) {
+                    // Never block run creation on telemetry
+                }
+            }
             publishCommitted(outcome.run().runId(), outcome.committedEvents());
             if (scheduler != null) {
                 scheduler.trigger(outcome.run().runId());
@@ -410,7 +454,24 @@ public final class AgentRuntime implements AutoCloseable {
                     run.runId(), run.tenantId(), run.ownerId(), run.sessionId(),
                     run.domainId(), domainCtx, cancelToken, budget.snapshot(), attrs
             );
+            long retrieveStart = clock.millis();
             List<String> experiences = experienceSupplier == null ? List.of() : experienceSupplier.apply(execCtx);
+            long retrieveMs = Math.max(0L, clock.millis() - retrieveStart);
+            if (state.turns == 0 && traceHook != null) {
+                try {
+                    traceHook.onSemanticRetrieved(run, domainCtx, experiences, retrieveMs);
+                } catch (RuntimeException ignored) {}
+            }
+
+            long runCreatedMs = run.createdAt() != null ? run.createdAt().toEpochMilli() : clock.millis();
+            long[] turnStartMs = {clock.millis()};
+            long[] toolStartMs = {clock.millis()};
+            io.dataanaagent.core.model.ModelCallContext.ModelCallObserver modelObserver = audit -> {
+                repository.recordModelCall(audit);
+                if (traceHook != null) {
+                    try { traceHook.onModelCall(run, audit); } catch (RuntimeException ignored) {}
+                }
+            };
 
             AutonomousExplorer.Callbacks callbacks = new AutonomousExplorer.Callbacks() {
                 @Override
@@ -420,11 +481,49 @@ public final class AgentRuntime implements AutoCloseable {
 
                 @Override
                 public void onProgress(String message) {
+                    turnStartMs[0] = clock.millis();
                     events.add(new RunRepository.EventDraft("status", writeJson(Map.of("message", message))));
                 }
 
                 @Override
+                public void onDecision(int turn, io.dataanaagent.core.explore.ExplorationPlanner.Decision decision) {
+                    if (traceHook != null) {
+                        long nowMs = clock.millis();
+                        try {
+                            traceHook.onDecision(run, turn, decision,
+                                    Math.max(0L, turnStartMs[0] - runCreatedMs),
+                                    Math.max(1L, nowMs - turnStartMs[0]));
+                        } catch (RuntimeException ignored) {}
+                    }
+                }
+
+                @Override
+                public void onReview(int turn, String toolName, io.dataanaagent.core.evidence.ResultReviewer.ReviewOutcome outcome) {
+                    if (traceHook != null) {
+                        long nowMs = clock.millis();
+                        try {
+                            traceHook.onReview(run, turn, toolName, outcome,
+                                    Math.max(0L, nowMs - runCreatedMs), 1L);
+                        } catch (RuntimeException ignored) {}
+                    }
+                }
+
+                @Override
+                public void onSqlExecuted(int turn, int stepNo, String toolName, String sql, boolean repaired, ToolResult result, EvidenceItem evidence) {
+                    extractSqlFilterHints(sql, state.activeFilters);
+                    if (traceHook != null) {
+                        long nowMs = clock.millis();
+                        try {
+                            traceHook.onSqlExecuted(run, turn, stepNo, toolName, sql, repaired, result, evidence,
+                                    Math.max(0L, toolStartMs[0] - runCreatedMs),
+                                    Math.max(1L, nowMs - toolStartMs[0]));
+                        } catch (RuntimeException ignored) {}
+                    }
+                }
+
+                @Override
                 public int onToolStart(String toolName, String purpose, Map<String, Object> args, boolean async, boolean readOnly) {
+                    toolStartMs[0] = clock.millis();
                     int stepNo = stepCounter.incrementAndGet();
                     Instant ts = clock.instant();
                     StepRecord started = new StepRecord(
@@ -486,6 +585,12 @@ public final class AgentRuntime implements AutoCloseable {
 
                 @Override
                 public void onClarify(String questionId, String missing, String question) {
+                    if (traceHook != null) {
+                        try {
+                            traceHook.onClarify(run, questionId, missing, question,
+                                    Math.max(0L, clock.millis() - runCreatedMs));
+                        } catch (RuntimeException ignored) {}
+                    }
                     events.add(new RunRepository.EventDraft("clarify",
                             writeJson(Map.of("questionId", questionId, "missing", missing, "question", question))));
                 }
@@ -493,11 +598,11 @@ public final class AgentRuntime implements AutoCloseable {
 
             if (run.state() == RunState.WAITING_TOOL) {
                 if (state.parallelSyncTool != null && !state.parallelSyncTool.isBlank()) {
-                    explorer.runAlongsideAsyncTool(execCtx, state, budget, repository::recordModelCall, callbacks);
+                    explorer.runAlongsideAsyncTool(execCtx, state, budget, modelObserver, callbacks);
                 }
                 explorer.pollPendingAsyncTool(execCtx, state, callbacks);
             } else {
-                explorer.advanceOneStep(execCtx, state, experiences, budget, repository::recordModelCall, callbacks);
+                explorer.advanceOneStep(execCtx, state, experiences, budget, modelObserver, callbacks);
             }
 
             RunRepository.CommitResult commitOutcome = commitStep(run, workerId, state, budget, events, true);
@@ -529,6 +634,10 @@ public final class AgentRuntime implements AutoCloseable {
         } catch (Exception ex) {
             state.status = state.evidence.isEmpty() ? RunState.FAILED.name() : RunState.PARTIAL.name();
             state.stopReason = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+            if (traceHook != null) {
+                long offset = run.createdAt() != null ? Math.max(0L, clock.millis() - run.createdAt().toEpochMilli()) : 0L;
+                try { traceHook.onError(run, "ADVANCE", state.stopReason, offset); } catch (RuntimeException ignored) {}
+            }
             try {
                 RunRepository.CommitResult c = commitStep(run, workerId, state, budget, events, true);
                 publishCommitted(run.runId(), c.committedEvents());
@@ -595,6 +704,11 @@ public final class AgentRuntime implements AutoCloseable {
                         currentRun.tenantId(), currentRun.ownerId(), currentRun.sessionId(),
                         currentRun.domainId(), currentRun.runId(), currentRun.goal(),
                         state.activeFilters, List.copyOf(metrics), refs);
+            }
+            if (traceHook != null) {
+                long totalMs = currentRun.createdAt() != null
+                        ? Math.max(1L, clock.millis() - currentRun.createdAt().toEpochMilli()) : 1L;
+                try { traceHook.onRunFinished(currentRun, report, totalMs); } catch (RuntimeException ignored) {}
             }
         }
 

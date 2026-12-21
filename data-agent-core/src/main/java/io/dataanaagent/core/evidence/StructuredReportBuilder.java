@@ -27,6 +27,19 @@ public final class StructuredReportBuilder {
                                          List<EvidenceItem> evidence,
                                          List<String> assumptions,
                                          List<String> dataGaps) {
+        return build(runId, domainId, question, status, stopReason, draftSummary, evidence, assumptions, dataGaps, List.of());
+    }
+
+    public static StructuredReport build(String runId,
+                                         String domainId,
+                                         String question,
+                                         String status,
+                                         String stopReason,
+                                         String draftSummary,
+                                         List<EvidenceItem> evidence,
+                                         List<String> assumptions,
+                                         List<String> dataGaps,
+                                         List<String> recommendations) {
         List<EvidenceItem> items = evidence == null ? List.of() : evidence;
         List<EvidenceInsights.Insight> insights = EvidenceInsights.analyze(items);
 
@@ -116,6 +129,28 @@ public final class StructuredReportBuilder {
             for (String g : effectiveGaps) fallback.append("- ").append(g).append('\n');
             fallback.append('\n');
         }
+        List<String> effectiveRecommendations = new ArrayList<>();
+        if (recommendations != null) {
+            for (String rec : recommendations) {
+                if (rec != null && !rec.isBlank()) effectiveRecommendations.add(rec.trim());
+            }
+        }
+        if (effectiveRecommendations.isEmpty() && !insights.isEmpty()) {
+            for (EvidenceInsights.Insight ins : insights) {
+                if ("ATTRIBUTION".equals(ins.kind()) && !ins.drivers().isEmpty()) {
+                    var top = ins.drivers().get(0);
+                    effectiveRecommendations.add("优先核查主要变化维度「" + top.dimensionValue()
+                            + "」（变化 " + top.delta().stripTrailingZeros().toPlainString()
+                            + "，占比 " + top.contributionSharePct().stripTrailingZeros().toPlainString()
+                            + "%），定位业务动作或转化异常原因 [" + ins.evidenceId() + "]。");
+                }
+            }
+        }
+        if (!effectiveRecommendations.isEmpty()) {
+            fallback.append("## Recommendations\n");
+            for (String r : effectiveRecommendations) fallback.append("- ").append(r).append('\n');
+            fallback.append('\n');
+        }
         fallback.append("Disclaimer: ").append(DEFAULT_DISCLAIMER);
 
         return new StructuredReport(
@@ -133,7 +168,8 @@ public final class StructuredReportBuilder {
                 charts,
                 cards,
                 fallback.toString().trim(),
-                DEFAULT_DISCLAIMER
+                DEFAULT_DISCLAIMER,
+                effectiveRecommendations
         );
     }
 

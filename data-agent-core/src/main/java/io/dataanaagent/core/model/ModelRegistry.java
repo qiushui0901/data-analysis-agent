@@ -47,6 +47,16 @@ public final class ModelRegistry {
         targets.put(capabilities.alias(), new Target(capabilities, provider, clock, circuitCooldownMs));
     }
 
+    public void unregister(String alias) {
+        if (alias != null) {
+            targets.remove(alias);
+        }
+    }
+
+    public boolean hasTarget(String alias) {
+        return alias != null && targets.containsKey(alias);
+    }
+
     public String policyVersion() {
         return policy.version();
     }

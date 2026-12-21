@@ -22,9 +22,11 @@ class Runs {
     private final EventStreamService events;
 
     private final JdbcContext context;
+    private final DataSourceService dataSources;
 
-    Runs(AgentRuntime runtime, Access access, EventStreamService events, JdbcContext context) {
+    Runs(AgentRuntime runtime, Access access, EventStreamService events, JdbcContext context, DataSourceService dataSources) {
         this.context = context;
+        this.dataSources = dataSources;
         this.runtime = runtime;
         this.access = access;
         this.events = events;
@@ -53,6 +55,9 @@ class Runs {
     @ResponseStatus(HttpStatus.ACCEPTED)
     View create(Principal principal, @Valid @RequestBody Create request) {
         var a = access.account(principal.getName());
+        if (!dataSources.canAccessDomain(a.tenant(), a.name(), request.domainId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No access to datasource: " + request.domainId());
+        }
         var r = runtime.createRun(new AgentRuntime.CreateRunRequest(a.tenant(), a.name(), request.sessionId(),
                 request.domainId(), request.goal(), request.mode(), request.clientRequestId(), null, Map.of(), false));
         if (!r.sessionId().equals(request.sessionId())) throw new ResponseStatusException(HttpStatus.CONFLICT);

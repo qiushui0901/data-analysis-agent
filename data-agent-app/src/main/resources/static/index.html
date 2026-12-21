@@ -7,8 +7,10 @@
     content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
   />
   <title>DataAnaAgent · 分析工作台</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="stylesheet" href="/app.css" />
   <script defer src="/app.js"></script>
+  <script defer src="/platform.js"></script>
   <body>
     <section id="gate">
       <form id="login" autocomplete="off">
@@ -32,6 +34,13 @@
           <strong class="brand">DataAnaAgent</strong
           ><button class="mobile" id="closeMenu">关闭</button>
         </header>
+        <div class="plat-nav" role="tablist" aria-label="平台功能导航">
+          <button type="button" class="plat-tab is-active" data-view="workbench" role="tab" aria-selected="true">分析工作台</button>
+          <button type="button" class="plat-tab" data-view="datasources" role="tab" aria-selected="false">数据源与语义</button>
+          <button type="button" class="plat-tab" data-view="models" role="tab" aria-selected="false">模型管理中心</button>
+          <button type="button" class="plat-tab" data-view="traces" role="tab" aria-selected="false">运行轨迹 Trace</button>
+          <button type="button" class="plat-tab" data-view="benchmarks" role="tab" aria-selected="false">评测中心</button>
+        </div>
         <button id="fresh">新建分析</button>
         <small>历史分析</small>
         <nav aria-label="历史分析" id="history"></nav>
@@ -39,10 +48,10 @@
         <footer><span id="identity"></span><button id="logout">退出</button></footer>
       </aside>
       <main>
-        <header>
-          <button class="mobile" id="menu">历史</button><span class="workspace">分析工作台</span
+        <header id="workbench-header">
+          <button class="mobile" id="menu">历史</button><span class="workspace" id="view-title">分析工作台</span
           ><button id="reset">新建分析</button>
-          <div class="row">
+          <div class="row" id="workbench-controls">
             <label class="picker"
               ><select id="domain" aria-label="示例领域">
                 <option value="ecommerce">电商交易</option>
@@ -51,7 +60,7 @@
             ><span id="state" role="status"></span><button id="cancel" hidden>取消分析</button>
           </div>
         </header>
-        <article>
+        <article id="view-workbench">
           <div id="mark" aria-hidden="true"></div>
           <h1 id="title"></h1>
           <section id="live" hidden>
@@ -74,6 +83,10 @@
             </div>
           </form>
         </article>
+        <section id="view-datasources" class="platform-view" hidden></section>
+        <section id="view-models" class="platform-view" hidden></section>
+        <section id="view-traces" class="platform-view" hidden></section>
+        <section id="view-benchmarks" class="platform-view" hidden></section>
       </main>
     </div>
     <div role="alert" id="error" hidden></div>
