@@ -1,0 +1,572 @@
+'use strict';
+const $ = (id) => document.getElementById(id);
+const add = (parent, tag, text, cls = '') => {
+  const el = document.createElement(tag);
+  el.className = cls;
+  el.textContent = text ?? '';
+  parent.append(el);
+  return el;
+};
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) location.reload();
+});
+const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 10 });
+const paths = {
+  brand: 'M5 17v-6M12 17V4M19 17V8',
+  fresh: 'M12 5v14M5 12h14',
+  reset: 'M12 5v14M5 12h14',
+  menu: 'M3 6h18M3 12h18M3 18h18',
+  closeMenu: 'M5 5l14 14M5 19L19 5',
+  logout: 'M10 4H4v16h6M9 12h12m-5-5 5 5-5 5',
+  example: 'M9 18h6M10 21h4M8 15C-2 1 26 1 16 15',
+  submit: 'M12 20V4M5 11l7-7 7 7',
+  picker: 'M3 6h7l2 2h9v12H3z',
+  down: 'M6 9l6 6 6-6',
+  cancel: 'M6 6h12v12H6z',
+};
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', paths[name]);
+  svg.append(path);
+  return svg;
+}
+for (const name of Object.keys(paths)) {
+  if (['down', 'submit'].includes(name)) continue;
+  document.querySelectorAll('#' + name + ',.' + name).forEach((el) => el.prepend(icon(name)));
+}
+document.querySelector('.picker').append(icon('down'));
+$('mark').append(icon('brand'));
+$('ask').querySelector('.row').append(icon('submit'));
+for (let i = 0; i < 121; i++) {
+  const dot = add($('matrix'), 'i');
+  const r = Math.hypot((i % 11) - 5, Math.floor(i / 11) - 5);
+  dot.style.opacity = String(0.08 + 0.85 * Math.exp(-((r - 3) ** 2)));
+  dot.style.animationDelay = -r * 0.25 + 's';
+}
+function stage(type, payload) {
+  const label = {
+    status: payload.message ? finding(payload.message) : states[payload.state],
+    plan: '制定分析计划',
+    tool_started: '查询数据',
+    tool_finished: '检查查询结果',
+    result: '整理报告',
+    clarify: '等待补充',
+    done: '读取分析结果',
+  }[type];
+  if (!label) return;
+  const phases = $('phases');
+  if (phases.lastElementChild?.textContent !== label) {
+    $('matrix').style.transform = 'rotate(' + $('steps').childElementCount * 45 + 'deg)';
+    const line = add(phases, 'div', label);
+    line.prepend(add(line, 'i'));
+    if (phases.children.length > 4) phases.firstChild.remove();
+  }
+  $('state').textContent = $('goal').placeholder = label;
+}
+function chart(parent, rows, metric, title, partial = false) {
+  const fig = add(parent, 'div', '', 'figure');
+  const [now, prev] = [1, 2].map((i) => rows.reduce((sum, r) => sum + r[i], 0));
+  const dates = title.match(/\d{4}-\d\d-\d\d/g);
+  const info = add(fig, 'div', '', 'info');
+  add(info, 'small', metric + ' · 美元' + (partial ? ' · 已展示行合计' : ''));
+  const total = add(info, 'div', '', 'total');
+  add(total, 'b', '$' + number.format(now));
+  const diff = now - prev;
+  add(
+    total,
+    'span',
+    prev === 0 ? '基期为零' : (diff > 0 ? '+' : '') + ((100 * diff) / prev).toFixed(2) + '%',
+  );
+  add(
+    info,
+    'small',
+    '基期 $' +
+      number.format(prev) +
+      '　' +
+      (diff < 0 ? '减少' : diff > 0 ? '增加' : '持平') +
+      (diff ? ' $' + number.format(Math.abs(diff)) : ''),
+  );
+  const legend = add(fig, 'div', '', 'legend');
+  ['基期', '本期'].forEach((name, i) =>
+    add(legend, 'span', name + (dates?.length === 2 ? ' ' + dates[1 - i] : '')),
+  );
+  const max = Math.max(...rows.flatMap((r) => r.slice(1))) || 1;
+  const unit = 10 ** Math.floor(Math.log10(max / 4));
+  const step = Math.ceil(max / 4 / unit) * unit;
+  const grid = add(fig, 'div', '', 'grid');
+  for (let i = 4; i >= 0; i--) add(grid, 'div', number.format(step * i), 'tick');
+  const plot = add(grid, 'div', '', 'plot');
+  for (const [name, current, base] of rows) {
+    const pair = add(plot, 'button', '', 'pair');
+    pair.type = 'button';
+    pair.setAttribute(
+      'aria-label',
+      name +
+        '，基期 ' +
+        base +
+        '，本期 ' +
+        current +
+        '，差额 ' +
+        number.format(current - base) +
+        ' 美元',
+    );
+    for (const v of [base, current]) {
+      const bar = add(pair, 'span', '', 'bar');
+      bar.style.height = (v / (step * 4)) * 100 + '%';
+      add(bar, 'b', number.format(v));
+    }
+    add(pair, 'span', name, 'category');
+    const tip = add(
+      pair,
+      'span',
+      name +
+        ' · ' +
+        (current === base
+          ? '持平'
+          : (current > base ? '增加' : '减少') + ' $' + number.format(Math.abs(current - base))),
+      'delta',
+    );
+    function show(on) {
+      tip.hidden = !on;
+      if (on) {
+        const box = pair.getBoundingClientRect();
+        const labels = [...pair.querySelectorAll('b')].map((b) => b.getBoundingClientRect());
+        const height = tip.offsetHeight;
+        for (let y = box.height - height - 6; y >= -26; y -= 4) {
+          if (
+            labels.every((r) => r.bottom + 3 <= box.top + y || r.top - 3 >= box.top + y + height)
+          ) {
+            tip.style.bottom = box.height - y - height + 'px';
+            break;
+          }
+        }
+      }
+      pair.setAttribute('aria-expanded', String(on));
+    }
+    show(false);
+    pair.onpointerenter = (e) => {
+      if (e.pointerType === 'mouse') show(true);
+    };
+    pair.onpointerleave = () => show(pair.classList.contains('selected'));
+    pair.onclick = () => show(pair.classList.toggle('selected'));
+    pair.onblur = () => {
+      pair.classList.remove('selected');
+      show(false);
+    };
+    pair.onkeydown = (e) => {
+      if (e.key === 'Escape') {
+        pair.classList.remove('selected');
+        show(false);
+      }
+    };
+  }
+  return fig;
+}
+chart(
+  $('sample'),
+  [
+    ['亚太', 685, 700],
+    ['欧洲', 220, 950],
+    ['北美', 735, 700],
+  ],
+  'GMV',
+  '2026-12-20 vs 2026-12-19',
+);
+const states = {
+  QUEUED: '排队中',
+  RUNNING: '分析中',
+  WAITING_TOOL: '等待查询',
+  WAITING_USER: '待补充',
+  COMPLETED: '已完成',
+  CANCELLED: '已取消',
+  FAILED: '失败',
+  TIMED_OUT: '已超时',
+  PARTIAL: '部分完成',
+};
+const examples = {
+  ecommerce: '12 月 20 日的 GMV 比前一天少了多少？哪个地区变化最大？',
+  saas: '对比 11 月末和 12 月 20 日，哪些套餐影响了 MRR？',
+};
+let auth = '',
+  session,
+  run,
+  controller,
+  offset,
+  timer,
+  generation = 0,
+  listing = 0;
+function warn(e) {
+  if (e.name === 'AbortError') return;
+  $('error').hidden = false;
+  $('error').textContent = e instanceof TypeError ? '网络连接失败，请重试。' : e.message;
+  clearTimeout(timer);
+  timer = setTimeout(() => ($('error').hidden = true), 5000);
+}
+async function api(path = '', body, signal, cursor) {
+  const headers = { Authorization: auth, 'X-Requested-With': 'XMLHttpRequest' };
+  if (body) headers['Content-Type'] = 'application/json';
+  if (cursor != null) headers['Last-Event-ID'] = String(cursor);
+  const r = await fetch('/api/runs' + path, {
+    headers,
+    signal,
+    credentials: 'omit',
+    cache: 'no-store',
+    method: body ? 'POST' : 'GET',
+    body: JSON.stringify(body),
+  });
+  if (!r.ok)
+    throw Error(
+      {
+        401: '账号或密码错误，请重新登录。',
+        404: '未找到分析。',
+        409: '任务状态已变更，请从历史重新打开。',
+      }[r.status] || '请求失败，请检查输入或重试。',
+    );
+  return cursor == null ? r.json() : r;
+}
+async function historyPage(start = 0) {
+  const ticket = ++listing,
+    list = await api('?offset=' + start);
+  if (ticket !== listing) return;
+  if (!start) $('history').replaceChildren();
+  for (const item of list) {
+    const b = add($('history'), 'button', item.goal, item.runId === run?.runId ? 'active' : '');
+    const stamp = add(
+      b,
+      'time',
+      new Date(item.createdAt).toLocaleDateString('zh-CN', {
+        month: '2-digit',
+        day: '2-digit',
+      }),
+    );
+    const title = add(b, 'span', item.goal);
+    b.replaceChildren(title, stamp);
+    stamp.append(
+      '   ·   ' +
+        (item.runId === run?.runId && document.body.classList.contains('running')
+          ? '同步中'
+          : states[item.state] || item.state),
+    );
+    b.title =
+      new Date(item.createdAt).toLocaleString() + ' · ' + (states[item.state] || item.state);
+    b.onclick = () => openRun(item);
+    b.dataset.id = item.runId;
+  }
+  offset = start + list.length;
+  $('more').hidden = list.length < 50;
+}
+function clearRun() {
+  generation++;
+  document.body.className = 'empty';
+  $('live').hidden = true;
+  $('phases').replaceChildren();
+  $('goal').readOnly = false;
+  $('goal').rows = 2;
+  controller?.abort();
+  run = null;
+  $('side').classList.remove('open');
+  for (const b of $('history').children) b.classList.remove('active');
+  $('steps').replaceChildren();
+  $('report').replaceChildren();
+  $('goal').value = '';
+  $('state').textContent = '';
+  $('cancel').hidden = $('progress').hidden = $('error').hidden = true;
+  $('progress').open = false;
+  $('domain').disabled = $('ask').hidden = $('example').hidden = false;
+  $('title').textContent = '想分析什么问题？';
+  $('prompt').textContent = '分析问题';
+  $('submit').textContent = '开始分析';
+  $('domain').onchange();
+  window.scrollTo(0, 0);
+}
+$('domain').onchange = () => {
+  $('goal').placeholder = examples[$('domain').value];
+  session = crypto.randomUUID();
+};
+$('fresh').onclick = $('reset').onclick = clearRun;
+$('example').onclick = () => {
+  $('goal').value = $('goal').placeholder;
+  $('goal').focus();
+};
+$('menu').onclick = () => {
+  $('side').classList.add('open');
+  $('closeMenu').focus();
+};
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('side').classList.contains('open')) {
+    $('closeMenu').click();
+    $('menu').focus();
+  }
+});
+document.addEventListener('pointerdown', (e) => {
+  if (!$('side').contains(e.target)) $('side').classList.remove('open');
+});
+$('closeMenu').onclick = () => $('side').classList.remove('open');
+$('logout').onclick = () => location.reload();
+$('more').onclick = () => historyPage(offset).catch(warn);
+$('login').onsubmit = async (e) => {
+  e.preventDefault();
+  const button = e.submitter;
+  button.disabled = true;
+  try {
+    const bytes = new TextEncoder().encode($('user').value + ':' + $('password').value);
+    $('password').value = '';
+    auth = 'Basic ' + btoa(String.fromCharCode(...bytes));
+    await historyPage();
+    $('identity').textContent = $('user').value;
+    $('gate').hidden = true;
+    $('desk').hidden = false;
+    clearRun();
+  } catch (e) {
+    auth = '';
+    warn(e);
+  } finally {
+    button.disabled = false;
+  }
+};
+// Localize only known deterministic report templates. Preserve arbitrary model output.
+function finding(text) {
+  return text
+    .replace(/^\[E\d+\] /, '')
+    .replace(
+      /^Total changed from (\S+) to (\S+) \(delta (\S+), (\S+)\)\.$/,
+      '总额从 $1 变为 $2，变化 $3（$4）。',
+    )
+    .replace(
+      /^Primary driver: (.+) \(delta (\S+), contribution share (\S+)\)\.$/,
+      '主要影响来自 $1，变化 $2，占净变化的 $3。',
+    )
+    .replace(
+      /^attempts across (\d+) groups: total=(\d+), max=(\d+) \((.+)\), min=(\d+) \((.+)\)\.$/,
+      '共 $2 次支付尝试，分为 $1 组。最多为 $4（$3 次），最少为 $6（$5 次）。',
+    )
+    .replace(/^Top segment '(.+)' accounts for (\S+) of attempts\.$/, '$1 占支付尝试的 $2。')
+    .replace(/^Turn (\d+): planning next analytical action$/, '第 $1 轮，正在规划分析步骤')
+    .replace(
+      /^All quantitative values are grounded in server-verified read-only queries. Correlation does not imply causation.$/,
+      '数值源自服务端校验的只读查询。相关性不代表因果关系。',
+    );
+}
+function report(data) {
+  const root = $('report'),
+    cards = data.evidenceCards || [];
+  root.replaceChildren();
+
+  cards.forEach((c, i) => {
+    const cols = c.columns.map((x) => x.toLowerCase());
+    if (
+      ['current_gmv', 'current_mrr'].includes(cols[1]) &&
+      cols[2] === 'baseline_' + cols[1].slice(8) &&
+      c.rows.length &&
+      c.rows.length <= 12 &&
+      c.rows.every((r) => r.length === 3 && r.slice(1).every((v) => Number.isFinite(v) && v >= 0))
+    ) {
+      chart(root, c.rows, cols[1].slice(8).toUpperCase(), c.title, c.truncated);
+    }
+  });
+  const groups = new Map();
+
+  add(root, 'p', data.executiveSummary || data.rawFallbackText);
+  for (const c of data.conclusions || []) {
+    const key = (c.evidenceIds || []).join(',');
+    const first = !groups.has(key);
+    if (first) groups.set(key, add(root, 'div', '', 'group'));
+    const group = groups.get(key);
+    const refs = first ? add(group, 'div', '', 'refs') : null;
+    const p = add(group, 'p', c.statement === data.executiveSummary ? '' : finding(c.statement));
+    if (!c.verified) add(p, 'small', '待核实');
+    if (first)
+      for (const id of c.evidenceIds || []) {
+        const i = cards.findIndex((x) => x.evidenceId === id);
+        if (i >= 0)
+          add(refs, 'button', '证据 ' + (i + 1), 'ref').onclick = () => {
+            const target = $('card' + i);
+            target.focus();
+            target.scrollIntoView({ block: 'start' });
+          };
+      }
+  }
+  for (const [i, c] of cards.entries()) {
+    const part = add(root, 'section');
+    part.id = 'card' + i;
+    part.tabIndex = -1;
+    add(part, 'h2', '证据 ' + (i + 1) + '　' + c.title);
+
+    const table = add(add(part, 'div', '', 'scroll'), 'table');
+    const head = add(table, 'tr');
+    for (const col of c.columns) add(head, 'th', col);
+    for (const row of c.rows) {
+      const tr = add(table, 'tr');
+      for (const v of row)
+        add(
+          tr,
+          'td',
+          typeof v === 'number' ? number.format(v) : (v ?? '—'),
+          typeof v === 'number' ? 'num' : '',
+        );
+    }
+    add(part, 'small', c.rowCount + ' 行' + (c.truncated ? '（仅展示部分）' : ''));
+    if (c.sql) {
+      const d = add(part, 'details');
+      add(d, 'summary', '查看 SQL');
+      add(d, 'pre', c.sql);
+    }
+  }
+  for (const item of [
+    ...(data.assumptions || []),
+    ...(data.dataGaps || []),
+    data.disclaimer,
+  ].filter(Boolean))
+    add(root, 'p', finding(item));
+  if (data.stopReason)
+    add(
+      root,
+      'small',
+      '结束原因　' +
+        ({
+          INVALID_DECISION: '模型未返回有效分析指令，请检查模型配置',
+          BUDGET_EXHAUSTED: '已达到分析预算',
+          MODEL_NO_ELIGIBLE_CANDIDATE: '没有可用的模型，请稍后重试',
+          MODEL_FINISH: '模型已完成分析',
+        }[data.stopReason] || data.stopReason),
+    );
+}
+function openRun(item) {
+  clearRun();
+  controller = new AbortController();
+  session = item.sessionId;
+  run = item;
+  $('cancel').hidden = ['FAILED', 'PARTIAL', 'TIMED_OUT', 'COMPLETED', 'CANCELLED'].includes(
+    run.state,
+  );
+  $('state').textContent = states[run.state];
+  $('title').textContent = item.goal;
+  $('domain').value = item.domainId;
+  $('domain').disabled = $('ask').hidden = $('example').hidden = true;
+  $('progress').hidden = false;
+  document.body.className = 'running';
+  $('live').hidden = $('ask').hidden = false;
+  $('goal').readOnly = true;
+  $('goal').rows = 1;
+  $('goal').placeholder = '正在读取执行记录…';
+  $('progress').open = false;
+  $('progress').querySelector('summary').textContent = '执行记录';
+  for (const b of $('history').children) b.classList.toggle('active', b.dataset.id === run.runId);
+  watch('/' + item.runId, controller.signal);
+}
+async function watch(path, signal) {
+  let cursor = 0,
+    question = '',
+    delay = 800,
+    ended = false,
+    retries = 0;
+  while (!signal.aborted) {
+    try {
+      const response = await api(path + '/events', undefined, signal, cursor);
+      let buffer = '';
+      for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+        if (signal.aborted) return;
+        buffer += chunk;
+        buffer = buffer.replaceAll('\r\n', '\n');
+        let end;
+        while ((end = buffer.indexOf('\n\n')) >= 0) {
+          const block = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          const id = Number(/^id:\s*(\d+)/m.exec(block)?.[1]);
+          if (!id || id <= cursor) continue;
+          const type = /^event:\s*(\w+)/m.exec(block)?.[1];
+          const payload = JSON.parse(
+            block
+              .split('\n')
+              .filter((x) => x.startsWith('data:'))
+              .map((x) => x.slice(5))
+              .join('\n'),
+          );
+          const label = {
+            plan: payload.steps?.join(' → '),
+            tool_started: '正在查询 ' + payload.tool,
+            tool_finished: payload.tool + ' · ' + payload.status,
+            clarify: payload.question,
+            status: payload.message || states[payload.state],
+          }[type];
+          if (label) {
+            add($('steps'), 'li', finding(label));
+            $('state').textContent =
+              type === 'plan' ? '已制定计划' : type === 'clarify' ? '待补充' : finding(label);
+          }
+          stage(type, payload);
+          if (type === 'clarify') question = payload.question;
+          if (type === 'done') ended = true;
+          $('progress').querySelector('summary').textContent =
+            '执行记录 · ' + $('steps').childElementCount + ' 条';
+          cursor = id;
+          delay = 800;
+        }
+      }
+    } catch (e) {
+      if (signal.aborted) return;
+    }
+    try {
+      const snapshot = await api(path, undefined, signal);
+      if (signal.aborted) return;
+      run = snapshot;
+      const waiting = run.state === 'WAITING_USER';
+      const done = ['FAILED', 'PARTIAL', 'TIMED_OUT', 'COMPLETED', 'CANCELLED'].includes(run.state);
+      if ((waiting && question) || (done && ended) || ((waiting || done) && ++retries >= 3)) {
+        $('state').textContent = states[run.state];
+        document.body.className = waiting ? 'waiting' : 'finished';
+        $('goal').readOnly = false;
+        $('live').hidden = true;
+        $('progress').open = waiting;
+        $('cancel').hidden = done;
+        $('ask').hidden = false;
+        $('prompt').textContent = waiting ? question || '请补充信息' : '继续追问';
+        $('goal').placeholder = waiting ? '输入补充信息' : '沿用当前会话的分析条件';
+        $('submit').textContent = waiting ? '提交补充' : '追问';
+        if (run.report) report(run.report);
+        historyPage().catch(warn);
+        return;
+      }
+    } catch (e) {
+      if (signal.aborted) return;
+    }
+    $('state').textContent = $('goal').placeholder = '连接中断，正在恢复进度…';
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    delay = Math.min(delay * 2, 8000);
+  }
+}
+async function mutate(action) {
+  const current = generation,
+    goal = $('goal').value.trim();
+  if (action !== 'cancel' && !goal) return;
+  $('submit').disabled = $('cancel').disabled = true;
+  try {
+    const body =
+      action === 'cancel'
+        ? {}
+        : action === 'clarify'
+          ? { questionId: run.pendingQuestionId, answer: goal }
+          : {
+              domainId: $('domain').value,
+              sessionId: session,
+              clientRequestId: crypto.randomUUID(),
+              goal,
+            };
+    const data = await api(action ? '/' + run.runId + '/' + action : '', body);
+    if (current !== generation) return;
+    openRun({ ...data, goal: action ? $('title').textContent : goal });
+    historyPage().catch(warn);
+  } catch (e) {
+    warn(e);
+  } finally {
+    $('submit').disabled = $('cancel').disabled = false;
+  }
+}
+$('ask').onsubmit = (e) => {
+  e.preventDefault();
+  mutate(run?.state === 'WAITING_USER' ? 'clarify' : '');
+};
+$('cancel').onclick = () => mutate('cancel');

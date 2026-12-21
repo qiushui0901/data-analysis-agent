@@ -1,0 +1,10 @@
+id: saas
+displayName: B2B SaaS Subscription Analytics
+description: Synthetic B2B SaaS domain covering recurring subscriptions (MRR/churn) and workspace product events.
+timezone: UTC
+knowledge:
+  - id: saas-mrr-def
+    title: Monthly Recurring Revenue (MRR) Definition
+    category: metrics
+    content: Active MRR sums monthly_usd for subscriptions with status = 'ACTIVE'. Churned MRR sums monthly_usd where status = 'CHURNED'.
+    tags: [mrr, churn, subscriptions]

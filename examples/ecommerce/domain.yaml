@@ -1,0 +1,15 @@
+id: ecommerce
+displayName: E-Commerce Analytics
+description: Synthetic online retail domain covering orders, customers, product catalog, and payment transactions.
+timezone: UTC
+knowledge:
+  - id: ecom-gmv-def
+    title: GMV and Net Revenue Definition
+    category: metrics
+    content: GMV is the sum of order_amount for orders with status = 'PAID'. Cancelled and refunded orders are excluded from GMV.
+    tags: [gmv, revenue, orders]
+  - id: ecom-attribution
+    title: Regional & Category Drop Attribution
+    category: playbook
+    content: When GMV changes day-over-day, decompose by region and category first, then inspect order count vs average order value (AOV) and payment success rate.
+    tags: [attribution, drop, gmv, payment]

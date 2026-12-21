@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>io.dataanaagent</groupId>
+        <artifactId>data-ana-agent</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>data-agent-learning</artifactId>
+    <name>DataAnaAgent Learning (RSI)</name>
+    <description>Decoupled recursive self-improvement foundation: hard-gate evaluation, scoped experiences, and regression benchmarks</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>io.dataanaagent</groupId>
+            <artifactId>data-agent-spi</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.dataanaagent</groupId>
+            <artifactId>data-agent-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter-api</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter-engine</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

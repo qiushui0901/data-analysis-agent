@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+  />
+  <title>DataAnaAgent · 分析工作台</title>
+  <link rel="stylesheet" href="/app.css" />
+  <script defer src="/app.js"></script>
+  <body>
+    <section id="gate">
+      <form id="login" autocomplete="off">
+        <strong class="brand">DataAnaAgent</strong>
+        <h1>登录分析工作台</h1>
+        <label>账号<input id="user" required placeholder="demo" /></label>
+        <label>密码<input id="password" required type="password" autocomplete="off" /></label>
+        <button class="primary">登录</button>
+        <small>本地演示密码见启动终端。</small>
+      </form>
+      <section id="preview">
+        <small>电商示例　/　2026 年 12 月 20 日</small>
+        <h1>按地区对比成交额</h1>
+        <div id="sample"></div>
+        <small>数据源　orders · 仅统计已支付订单</small>
+      </section>
+    </section>
+    <div id="desk" hidden>
+      <aside id="side">
+        <header>
+          <strong class="brand">DataAnaAgent</strong
+          ><button class="mobile" id="closeMenu">关闭</button>
+        </header>
+        <button id="fresh">新建分析</button>
+        <small>历史分析</small>
+        <nav aria-label="历史分析" id="history"></nav>
+        <button id="more" hidden>加载更多</button>
+        <footer><span id="identity"></span><button id="logout">退出</button></footer>
+      </aside>
+      <main>
+        <header>
+          <button class="mobile" id="menu">历史</button><span class="workspace">分析工作台</span
+          ><button id="reset">新建分析</button>
+          <div class="row">
+            <label class="picker"
+              ><select id="domain" aria-label="示例领域">
+                <option value="ecommerce">电商交易</option>
+                <option value="saas">SaaS 订阅</option>
+              </select></label
+            ><span id="state" role="status"></span><button id="cancel" hidden>取消分析</button>
+          </div>
+        </header>
+        <article>
+          <div id="mark" aria-hidden="true"></div>
+          <h1 id="title"></h1>
+          <section id="live" hidden>
+            <div id="matrix" aria-hidden="true"></div>
+            <div id="phases"></div>
+          </section>
+          <details id="progress" hidden>
+            <summary>执行记录</summary>
+            <ol id="steps"></ol>
+          </details>
+          <section id="report"></section>
+          <form id="ask">
+            <label id="prompt" for="goal">分析问题</label>
+            <div class="compose">
+              <textarea id="goal" required maxlength="2000" rows="2"></textarea>
+              <div class="row">
+                <button id="example" type="button">填入示例</button
+                ><button id="submit" class="primary">开始分析</button>
+              </div>
+            </div>
+          </form>
+        </article>
+      </main>
+    </div>
+    <div role="alert" id="error" hidden></div>
+  </body>
+</html>

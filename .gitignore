@@ -1,0 +1,11 @@
+target/
+.DS_Store
+*.iml
+.idea/
+.vscode/
+*.log
+*.class
+*.jar
+*.war
+*.ear
+/var/

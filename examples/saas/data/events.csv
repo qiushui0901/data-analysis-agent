@@ -1,0 +1,7 @@
+event_date,workspace_id,event_name,event_count
+2026-11-30,W01,report_export,42
+2026-11-30,W02,report_export,35
+2026-11-30,W03,api_sync,120
+2026-12-20,W01,report_export,50
+2026-12-20,W02,report_export,2
+2026-12-20,W03,api_sync,145

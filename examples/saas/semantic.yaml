@@ -1,0 +1,81 @@
+datasets:
+  - id: subscriptions
+    tableName: subscriptions
+    engine: h2
+    description: Monthly subscription snapshot by workspace, plan tier, and status.
+    dateColumn: snapshot_date
+    dateFormat: yyyy-MM-dd
+    maxScanDays: 90
+    requireDateFilter: true
+    readOnly: true
+    columns:
+      - { name: sub_id, type: VARCHAR, description: Subscription ID }
+      - { name: snapshot_date, type: VARCHAR, description: Snapshot date (YYYY-MM-DD) }
+      - { name: workspace_id, type: VARCHAR, description: Customer workspace ID }
+      - { name: plan_tier, type: VARCHAR, description: Plan tier (STARTER, PRO, ENTERPRISE) }
+      - { name: status, type: VARCHAR, description: Status (ACTIVE, CHURNED) }
+      - { name: monthly_usd, type: DOUBLE, description: Monthly recurring revenue in USD }
+  - id: events
+    tableName: events
+    engine: h2
+    description: Aggregated product usage events per workspace and day.
+    dateColumn: event_date
+    dateFormat: yyyy-MM-dd
+    maxScanDays: 62
+    requireDateFilter: true
+    readOnly: true
+    columns:
+      - { name: event_date, type: VARCHAR, description: Event date (YYYY-MM-DD) }
+      - { name: workspace_id, type: VARCHAR, description: Customer workspace ID }
+      - { name: event_name, type: VARCHAR, description: Feature event name }
+      - { name: event_count, type: BIGINT, description: Event occurrence count }
+
+metrics:
+  - id: active_mrr
+    name: Active MRR
+    description: Total monthly recurring revenue from ACTIVE subscriptions.
+    datasetId: subscriptions
+    expression: "SUM(CASE WHEN status = 'ACTIVE' THEN monthly_usd ELSE 0 END)"
+    unit: USD
+    aggregationType: SUM
+    additive: true
+    aliases: [mrr, recurring_revenue]
+  - id: active_workspaces
+    name: Active Workspaces
+    description: Count of ACTIVE customer workspaces.
+    datasetId: subscriptions
+    expression: "COUNT(DISTINCT CASE WHEN status = 'ACTIVE' THEN workspace_id END)"
+    unit: workspaces
+    aggregationType: COUNT_DISTINCT
+    additive: false
+    aliases: [customers, active_accounts]
+  - id: arpu
+    name: Average Revenue Per Workspace (ARPU)
+    description: Active MRR divided by active workspaces.
+    datasetId: subscriptions
+    expression: "SUM(CASE WHEN status = 'ACTIVE' THEN monthly_usd ELSE 0 END) / NULLIF(COUNT(DISTINCT CASE WHEN status = 'ACTIVE' THEN workspace_id END), 0)"
+    unit: USD
+    aggregationType: RATIO
+    additive: false
+    aliases: [avg_mrr]
+
+dimensions:
+  - { id: plan_tier, name: Plan Tier, datasetId: subscriptions, columnName: plan_tier, description: Subscription pricing tier, aliases: [plan, tier] }
+  - { id: event_name, name: Feature Event, datasetId: events, columnName: event_name, description: Tracked product feature name, aliases: [feature] }
+
+metric_relationships:
+  - parentMetricId: active_mrr
+    type: MULTIPLICATIVE
+    childMetricIds: [active_workspaces, arpu]
+    drilldownDimensions: [plan_tier]
+    formulaNote: "Active MRR = Active Workspaces * ARPU"
+
+strategies:
+  - id: mrr_churn_diagnosis
+    name: MRR & Churn Diagnosis
+    description: Compare active MRR by plan tier and check feature usage drops among churned workspaces.
+    triggerKeywords: [mrr, churn, retention, saas]
+    recommendedSteps:
+      - Compare active MRR across plan_tier between baseline and current snapshot_date
+      - Inspect feature usage in events for churned workspaces
+    requiredMetrics: [active_mrr, active_workspaces]

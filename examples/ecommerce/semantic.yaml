@@ -1,0 +1,120 @@
+datasets:
+  - id: orders
+    tableName: orders
+    engine: h2
+    description: Customer order facts with order date, region, category, status, and order amount.
+    dateColumn: order_date
+    dateFormat: yyyy-MM-dd
+    maxScanDays: 62
+    requireDateFilter: true
+    readOnly: true
+    columns:
+      - { name: order_id, type: VARCHAR, description: Unique order ID }
+      - { name: order_date, type: VARCHAR, description: Order date (YYYY-MM-DD) }
+      - { name: user_id, type: VARCHAR, description: Customer ID }
+      - { name: product_id, type: VARCHAR, description: Product ID }
+      - { name: region, type: VARCHAR, description: Sales region (NA, EU, APAC) }
+      - { name: category, type: VARCHAR, description: Product category }
+      - { name: status, type: VARCHAR, description: Order status (PAID, CANCELLED, REFUNDED) }
+      - { name: order_amount, type: DOUBLE, description: Order gross amount in USD }
+  - id: users
+    tableName: users
+    engine: h2
+    description: Customer profile dimension with signup date, acquisition channel, and tier.
+    maxScanDays: 365
+    requireDateFilter: false
+    readOnly: true
+    columns:
+      - { name: user_id, type: VARCHAR, description: Customer ID }
+      - { name: signup_date, type: VARCHAR, description: Signup date }
+      - { name: channel, type: VARCHAR, description: Acquisition channel }
+      - { name: tier, type: VARCHAR, description: Loyalty tier }
+  - id: products
+    tableName: products
+    engine: h2
+    description: Product catalog dimension with category and unit price.
+    maxScanDays: 365
+    requireDateFilter: false
+    readOnly: true
+    columns:
+      - { name: product_id, type: VARCHAR, description: Product ID }
+      - { name: product_name, type: VARCHAR, description: Product name }
+      - { name: category, type: VARCHAR, description: Product category }
+      - { name: unit_price, type: DOUBLE, description: Catalog unit price }
+  - id: payments
+    tableName: payments
+    engine: h2
+    description: Payment gateway transaction attempts and settlement statuses.
+    dateColumn: payment_date
+    dateFormat: yyyy-MM-dd
+    maxScanDays: 62
+    requireDateFilter: true
+    readOnly: true
+    columns:
+      - { name: payment_id, type: VARCHAR, description: Payment transaction ID }
+      - { name: order_id, type: VARCHAR, description: Related order ID }
+      - { name: payment_date, type: VARCHAR, description: Payment date }
+      - { name: method, type: VARCHAR, description: Payment method (CARD, WALLET, BANK) }
+      - { name: payment_status, type: VARCHAR, description: Gateway status (SUCCESS, FAILED) }
+      - { name: paid_amount, type: DOUBLE, description: Settled amount in USD }
+
+metrics:
+  - id: gmv
+    name: Gross Merchandise Value (GMV)
+    description: Total gross value of paid orders.
+    datasetId: orders
+    expression: "SUM(CASE WHEN status = 'PAID' THEN order_amount ELSE 0 END)"
+    unit: USD
+    aggregationType: SUM
+    additive: true
+    aliases: [revenue, sales, gross_sales]
+  - id: paid_orders
+    name: Paid Order Count
+    description: Count of orders with status PAID.
+    datasetId: orders
+    expression: "COUNT(CASE WHEN status = 'PAID' THEN 1 END)"
+    unit: orders
+    aggregationType: COUNT
+    additive: true
+    aliases: [orders, order_count]
+  - id: aov
+    name: Average Order Value (AOV)
+    description: Average gross value per paid order.
+    datasetId: orders
+    expression: "SUM(CASE WHEN status = 'PAID' THEN order_amount ELSE 0 END) / NULLIF(COUNT(CASE WHEN status = 'PAID' THEN 1 END), 0)"
+    unit: USD
+    aggregationType: RATIO
+    additive: false
+    aliases: [avg_order_value]
+  - id: payment_success_rate
+    name: Payment Success Rate
+    description: Share of payment attempts that succeeded.
+    datasetId: payments
+    expression: "SUM(CASE WHEN payment_status = 'SUCCESS' THEN 1 ELSE 0 END) * 1.0 / NULLIF(COUNT(*), 0)"
+    unit: ratio
+    aggregationType: RATIO
+    additive: false
+    aliases: [checkout_conversion, pay_success]
+
+dimensions:
+  - { id: region, name: Sales Region, datasetId: orders, columnName: region, description: Geographic sales region, aliases: [geo] }
+  - { id: category, name: Product Category, datasetId: orders, columnName: category, description: Merchandise category, aliases: [cat] }
+  - { id: channel, name: Acquisition Channel, datasetId: users, columnName: channel, description: User acquisition channel, aliases: [source] }
+  - { id: payment_method, name: Payment Method, datasetId: payments, columnName: method, description: Payment rail, aliases: [method] }
+
+metric_relationships:
+  - parentMetricId: gmv
+    type: MULTIPLICATIVE
+    childMetricIds: [paid_orders, aov]
+    drilldownDimensions: [region, category]
+    formulaNote: "GMV = Paid Orders * AOV"
+
+strategies:
+  - id: gmv_drop_attribution
+    name: GMV Fluctuation Attribution
+    description: Diagnose day-over-day GMV changes across regions, categories, and payment conversion.
+    triggerKeywords: [gmv, drop, revenue, decline, attribution]
+    recommendedSteps:
+      - Compare current vs baseline GMV grouped by region
+      - Drill down into top contributing region by category and payment success rate
+    requiredMetrics: [gmv, paid_orders, payment_success_rate]
