@@ -35,7 +35,7 @@ final class AssistantPlan {
         if (highRisk(q)) return List.of(Tool.DENY);
         if (has(q,"部分结果|执行状态|进度|为什么失败|为什么取消|任务状态|还在跑|运行情况|上次失败|有什么能力|能做什么|怎么计算的|怎么算的"))
             return List.of(Tool.STATUS);
-        if (has(q,"规则|知识库|制度|玩法|业务口径") && !has(q,"写|设计")) return List.of(Tool.KNOWLEDGE);
+        if (has(q,"规则|知识库|制度|玩法|业务口径|手册|规范|文档|附件") && !has(q,"写|设计|公告|文案")) return List.of(Tool.KNOWLEDGE);
         if (EXPRESSION.matcher(q.replaceFirst("^(请|帮我)?(计算|算一下)? *","").replaceFirst("[？?。]$","").trim()).matches() && !has(q,"昨天|今天|日期|年|GMV|MRR|\\d{4}-\\d{2}-")) return List.of(Tool.MATH);
         boolean writing = has(q,"写|公告|文案|草稿|设计|方案|策划|润色|改成正式|缩短");
         boolean reuse = has(q,"刚才|上述|前面|已有|上一|之前|这个|那份|继续|总结|markdown|改写|再短");

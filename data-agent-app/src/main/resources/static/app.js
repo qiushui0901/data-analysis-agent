@@ -312,6 +312,7 @@ const examples = {
 };
 
 let capabilities = [];
+let attachedFiles = [];
 let auth = "",
   session,
   run,
@@ -392,6 +393,8 @@ function clearRun() {
   $("steps").replaceChildren();
   $("report").replaceChildren();
   $("goal").value = "";
+  attachedFiles = [];
+  renderAttachedFiles();
   $("state").textContent = "";
   $("cancel").hidden = $("progress").hidden = $("error").hidden = true;
   $("progress").open = false;
@@ -420,6 +423,52 @@ $("example").onclick = () => {
   $("goal").value = $("goal").placeholder;
   $("goal").focus();
 };
+
+function renderAttachedFiles() {
+  const host = $("attached-files");
+  if (!host) return;
+  host.replaceChildren();
+  host.hidden = !attachedFiles.length;
+  for (const f of attachedFiles) {
+    const chip = add(host, "span", "", "attached-chip");
+    add(chip, "span", f.fileName);
+    const del = add(chip, "button", "×", "attached-del");
+    del.type = "button";
+    del.ariaLabel = "移除附件";
+    del.onclick = () => {
+      attachedFiles = attachedFiles.filter((x) => x.fileId !== f.fileId);
+      renderAttachedFiles();
+    };
+  }
+}
+
+$("attach-file")?.addEventListener("click", () => $("attach-input")?.click());
+$("attach-input")?.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("projectId", $("domain").value || "general");
+    fd.append("indexToKb", "true");
+    const r = await fetch("/api/files/upload", {
+      method: "POST",
+      headers: { Authorization: auth, "X-Requested-With": "XMLHttpRequest" },
+      body: fd,
+      credentials: "omit",
+    });
+    const data = await r.json();
+    if (!r.ok) throw Error(data?.error || "附件上传失败");
+    if (data?.file?.fileId) {
+      attachedFiles.push({ fileId: data.file.fileId, fileName: data.file.fileName });
+      renderAttachedFiles();
+      notify("已附加 " + data.file.fileName);
+    }
+  } catch (err) {
+    warn(err);
+  }
+});
 
 // Quick prompt chips on empty workbench
 document.querySelectorAll(".quick-chip").forEach((chip) => {
@@ -935,6 +984,7 @@ async function mutate(action) {
               $("skill-select")?.value && $("skill-select").value !== "auto"
                 ? $("skill-select").value
                 : null,
+            fileIds: attachedFiles.length ? attachedFiles.map((f) => f.fileId) : null,
             clientRequestId: crypto.randomUUID(),
             goal,
           };
@@ -944,6 +994,10 @@ async function mutate(action) {
       body,
     );
     if (current !== generation) return;
+    if (!action && attachedFiles.length) {
+      attachedFiles = [];
+      renderAttachedFiles();
+    }
     openRun({ ...data, goal: action ? $("title").textContent : goal });
     historyPage().catch(warn);
   } catch (e) {

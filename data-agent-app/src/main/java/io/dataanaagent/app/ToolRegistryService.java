@@ -148,6 +148,26 @@ class ToolRegistryService {
                 schemaObj(Map.of("reason", Map.of("type", "string", "description", "拦截原因")), List.of()),
                 RiskLevel.L0, 2_000, true);
 
+        // v0.8 企业知识与文件工具（统一注册与审计）
+        map.put("builtin.kb.search", new ToolMetadata(
+                "builtin.kb.search", "企业知识库混合检索",
+                "按租户与作用域执行 BM25 与向量混合检索，返回文档版本、章节与原文引用片段",
+                schemaObj(Map.of("query", Map.of("type", "string", "description", "检索词")), List.of("query")),
+                SourceType.BUILTIN, "knowledge", RiskLevel.L1,
+                List.of("assistant:KNOWLEDGE"), 5_000, true, true, true, AssistantPlan.Tool.KNOWLEDGE));
+        map.put("builtin.file.read", new ToolMetadata(
+                "builtin.file.read", "文件解析与表格预览",
+                "读取已上传的文档或 CSV/Excel 表格，提取结构化 Schema、统计摘要与文本分块",
+                schemaObj(Map.of("fileId", Map.of("type", "string", "description", "文件 ID")), List.of("fileId")),
+                SourceType.BUILTIN, "files", RiskLevel.L1,
+                List.of("assistant:KNOWLEDGE"), 10_000, true, true, true, AssistantPlan.Tool.KNOWLEDGE));
+        map.put("builtin.file.export", new ToolMetadata(
+                "builtin.file.export", "成果文件生成导出",
+                "将分析报告或表格结果导出为 Markdown、CSV 或标准 Excel (.xlsx) 并归档到文件中心",
+                schemaObj(Map.of("runId", Map.of("type", "string"), "format", Map.of("type", "string")), List.of("runId", "format")),
+                SourceType.BUILTIN, "files", RiskLevel.L1,
+                List.of("assistant:REPLY"), 10_000, true, true, true, AssistantPlan.Tool.REPLY));
+
         if (catalog != null && catalog.tools() != null) {
             for (AgentTool agentTool : catalog.tools().values()) {
                 ToolDefinition def = agentTool.definition();

@@ -109,6 +109,8 @@
             <div class="mobile-plat-nav" role="tablist" aria-label="移动端平台功能导航">
               <button type="button" class="plat-tab is-active" data-view="workbench" role="tab" aria-selected="true">分析工作台</button>
               <button type="button" class="plat-tab" data-view="datasources" role="tab" aria-selected="false">数据源与语义</button>
+              <button type="button" class="plat-tab" data-view="knowledge" role="tab" aria-selected="false">知识库</button>
+              <button type="button" class="plat-tab" data-view="files" role="tab" aria-selected="false">文件</button>
               <button type="button" class="plat-tab" data-view="models" role="tab" aria-selected="false">模型管理中心</button>
               <button type="button" class="plat-tab" data-view="capabilities" role="tab" aria-selected="false">能力扩展</button>
               <button type="button" class="plat-tab" data-view="traces" role="tab" aria-selected="false">Agent Trace</button>
@@ -155,6 +157,8 @@
             >
               <button type="button" class="plat-tab is-active" data-view="workbench" role="tab" aria-selected="true" aria-current="page">分析工作台</button>
               <button type="button" class="plat-tab" data-view="datasources" role="tab" aria-selected="false">数据源与语义</button>
+              <button type="button" class="plat-tab" data-view="knowledge" role="tab" aria-selected="false">知识库</button>
+              <button type="button" class="plat-tab" data-view="files" role="tab" aria-selected="false">文件</button>
               <button type="button" class="plat-tab" data-view="models" role="tab" aria-selected="false">模型管理中心</button>
               <button type="button" class="plat-tab" data-view="capabilities" role="tab" aria-selected="false">能力扩展</button>
               <button type="button" class="plat-tab" data-view="traces" role="tab" aria-selected="false">Agent Trace</button>
@@ -247,10 +251,13 @@
             >
               <div class="compose-inner">
                 <textarea id="goal" required maxlength="2000" rows="2"></textarea>
+                <div id="attached-files" class="attached-strip" hidden></div>
                 <div class="row compose-actions">
                   <div class="compose-tools">
                     <button id="example" type="button" class="compose-secondary">填入示例</button>
-                    <label class="skill-picker" title="选择自动匹配或指定技能">
+                    <button id="attach-file" type="button" class="compose-secondary" title="上传附件" aria-label="上传附件">📎</button>
+                    <input id="attach-input" type="file" hidden />
+                    <label class="skill-picker" title="选择执行技能">
                       <select id="skill-select" aria-label="选择执行技能">
                         <option value="auto">技能：自动匹配</option>
                       </select>
@@ -288,6 +295,8 @@
         </article>
 
         <section id="view-datasources" class="platform-view" hidden></section>
+        <section id="view-knowledge" class="platform-view" hidden></section>
+        <section id="view-files" class="platform-view" hidden></section>
         <section id="view-models" class="platform-view" hidden></section>
         <section id="view-capabilities" class="platform-view" hidden></section>
         <section id="view-traces" class="platform-view" hidden></section>

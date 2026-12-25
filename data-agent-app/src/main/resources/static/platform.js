@@ -33,10 +33,12 @@
   const fmtPct = (v) => (v == null || Number.isNaN(Number(v)) ? '—' : Number(v).toFixed(1) + '%');
   const fmtUsd = (v) => (v == null || Number.isNaN(Number(v)) ? '$0.0000' : '$' + Number(v).toFixed(4));
 
-  const VIEWS = ['workbench', 'datasources', 'models', 'capabilities', 'traces', 'benchmarks'];
+  const VIEWS = ['workbench', 'datasources', 'knowledge', 'files', 'models', 'capabilities', 'traces', 'benchmarks'];
   const VIEW_TITLES = {
     workbench: '分析工作台',
     datasources: '数据源与业务语义中心',
+    knowledge: '知识库',
+    files: '文件',
     models: '模型管理中心',
     capabilities: '能力扩展中心（Tools / Skills / MCP）',
     traces: 'Agent 运行轨迹 Trace',
@@ -86,6 +88,14 @@
     capTab: 'skills',
     showMcpForm: false,
     mcpInvokeResult: null,
+    kbBases: [],
+    kbDocs: [],
+    selectedKbId: '',
+    kbQuery: '',
+    kbHits: [],
+    filesTab: 'uploaded',
+    uploadedFiles: [],
+    artifactFiles: [],
   };
 
   async function req(url, opts = {}) {
@@ -152,6 +162,8 @@
 
     $('side')?.classList.remove('open');
     if (view === 'datasources') loadDataSources().catch((e) => showToast(e.message, true));
+    if (view === 'knowledge') loadKnowledge().catch((e) => showToast(e.message, true));
+    if (view === 'files') loadFiles().catch((e) => showToast(e.message, true));
     if (view === 'models') loadModels().catch((e) => showToast(e.message, true));
     if (view === 'capabilities') loadCapabilities().catch((e) => showToast(e.message, true));
     if (view === 'traces') loadTraces().catch((e) => showToast(e.message, true));
@@ -174,6 +186,9 @@
     };
     const fbBtn = el(bar, 'button', '评价 / 提交纠错反馈', 'btn-outline btn-sm');
     fbBtn.type = 'button';
+    const xlsxBtn = el(bar, 'button', '导出 Excel', 'btn-outline btn-sm');
+    xlsxBtn.type = 'button';
+    xlsxBtn.onclick = () => exportArtifact(runObj.runId, 'xlsx');
     const fbHost = el(root, 'div');
     fbBtn.onclick = () => {
       if (fbHost.childElementCount) {
@@ -1961,9 +1976,473 @@
     }
   }
 
+  // ==================== View 7 & 8: Knowledge Base & Files (v0.8 精简视图) ====================
+  function openPopup(title) {
+    const dlg = $('popup');
+    dlg.replaceChildren();
+    dlg.removeAttribute('style');
+    dlg.className = '';
+    const hdr = el(dlg, 'header');
+    el(hdr, 'strong', title);
+    const closeBtn = el(hdr, 'button', '×');
+    closeBtn.type = 'button';
+    closeBtn.ariaLabel = '关闭';
+    closeBtn.onclick = () => dlg.close();
+    if (!dlg.open) dlg.showModal();
+    dlg.scrollTop = 0;
+    return dlg;
+  }
+
+  function fmtBytes(n) {
+    if (!n || n < 1024) return (n || 0) + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+    return (n / 1048576).toFixed(2) + ' MB';
+  }
+
+  async function downloadBinary(url, fallbackName) {
+    const auth = window.DataAgentBridge.getAuth();
+    const r = await fetch(url, {
+      headers: { Authorization: auth, 'X-Requested-With': 'XMLHttpRequest' },
+      credentials: 'omit',
+      cache: 'no-store',
+    });
+    if (!r.ok) throw new Error('下载失败 (HTTP ' + r.status + ')');
+    const blob = await r.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = fallbackName || 'file';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+
+  async function exportArtifact(runId, format = 'xlsx') {
+    try {
+      const art = await req('/api/files/artifacts/export', {
+        method: 'POST',
+        body: { runId, format },
+      });
+      await downloadBinary('/api/files/artifacts/' + encodeURIComponent(art.artifactId) + '/download', art.fileName);
+      showToast('已导出 ' + art.fileName);
+      if (state.activeView === 'files') loadFiles().catch(() => {});
+    } catch (e) {
+      showToast(e.message, true);
+    }
+  }
+
+  async function loadKnowledge() {
+    const [bases, docs] = await Promise.all([
+      req('/api/knowledge/bases'),
+      req('/api/knowledge/docs' + (state.selectedKbId ? '?kbId=' + encodeURIComponent(state.selectedKbId) : '')),
+    ]);
+    state.kbBases = bases || [];
+    state.kbDocs = docs || [];
+    renderKnowledge();
+  }
+
+  function openCreateKbPopup() {
+    const dlg = openPopup('新建知识库');
+    const form = el(dlg, 'form', '', 'pv-form');
+    const fName = el(form, 'label', '名称', 'pv-field');
+    const iName = el(fName, 'input');
+    iName.required = true;
+    iName.maxLength = 120;
+    const fScope = el(form, 'label', '作用域', 'pv-field');
+    const sScope = el(fScope, 'select');
+    [
+      ['PERSONAL', '个人'],
+      ['ORG', '企业公共'],
+      ['PROJECT', '项目'],
+    ].forEach(([v, l]) => {
+      const o = el(sScope, 'option', l);
+      o.value = v;
+    });
+    const fProj = el(form, 'label', '项目', 'pv-field');
+    const sProj = el(fProj, 'select');
+    [...($('domain')?.options || [])]
+      .filter((o) => o.value !== 'general')
+      .forEach((o) => {
+        const opt = el(sProj, 'option', o.textContent);
+        opt.value = o.value;
+      });
+    fProj.hidden = true;
+    sScope.onchange = () => {
+      fProj.hidden = sScope.value !== 'PROJECT';
+    };
+    const row = el(form, 'div', '', 'pv-actions');
+    const ok = el(row, 'button', '创建', 'primary');
+    ok.type = 'submit';
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await req('/api/knowledge/bases', {
+          method: 'POST',
+          body: {
+            name: iName.value.trim(),
+            scope: sScope.value,
+            projectId: sScope.value === 'PROJECT' ? sProj.value : null,
+          },
+        });
+        dlg.close();
+        showToast('知识库已创建');
+        await loadKnowledge();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    };
+  }
+
+  async function openDocDetailPopup(docId) {
+    try {
+      const detail = await req('/api/knowledge/docs/' + encodeURIComponent(docId));
+      const d = detail.doc;
+      const dlg = openPopup(d.title);
+      const meta = el(dlg, 'div', '', 'popup-meta');
+      el(meta, 'span', d.fileExt.toUpperCase(), 'cap-tag');
+      el(meta, 'span', 'v' + d.versionNo, 'cap-tag');
+      el(meta, 'span', fmtBytes(d.sizeBytes), 'cap-tag');
+      el(meta, 'span', d.chunkCount + ' 分块', 'cap-tag');
+      if (d.sha256) el(meta, 'span', 'SHA256 ' + d.sha256.slice(0, 12), 'cap-tag');
+      for (const ch of detail.chunks || []) {
+        const box = el(dlg, 'div', '', 'popup-chunk');
+        el(box, 'small', (ch.headingPath || '') + (ch.locationLabel ? ' · ' + ch.locationLabel : ''), 'pv-sub');
+        el(box, 'p', ch.content);
+      }
+    } catch (e) {
+      showToast(e.message, true);
+    }
+  }
+
+  function renderKnowledge() {
+    const root = $('view-knowledge');
+    if (!root) return;
+    root.replaceChildren();
+
+    const bar = el(root, 'div', '', 'kb-toolbar');
+    const kbSel = el(bar, 'select');
+    kbSel.ariaLabel = '筛选知识库';
+    el(kbSel, 'option', '全部知识库').value = '';
+    const scopeMap = { PERSONAL: '个人', PROJECT: '项目', ORG: '企业' };
+    for (const kb of state.kbBases) {
+      const opt = el(kbSel, 'option', kb.name + ' · ' + (scopeMap[kb.scope] || kb.scope) + ' (' + kb.docCount + ')');
+      opt.value = kb.kbId;
+    }
+    kbSel.value = state.selectedKbId;
+    kbSel.onchange = () => {
+      state.selectedKbId = kbSel.value;
+      loadKnowledge().catch((e) => showToast(e.message, true));
+    };
+
+    const qInput = el(bar, 'input');
+    qInput.type = 'search';
+    qInput.placeholder = '检索知识库';
+    qInput.value = state.kbQuery;
+    const runSearch = async () => {
+      state.kbQuery = qInput.value.trim();
+      if (!state.kbQuery) {
+        state.kbHits = [];
+        renderKnowledge();
+        return;
+      }
+      try {
+        state.kbHits = await req('/api/knowledge/search', {
+          method: 'POST',
+          body: {
+            query: state.kbQuery,
+            domainId: $('domain')?.value || 'general',
+            kbId: state.selectedKbId || null,
+            topK: 6,
+          },
+        });
+        renderKnowledge();
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    };
+    qInput.onkeydown = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        runSearch();
+      }
+    };
+    const searchBtn = el(bar, 'button', '检索', 'btn-outline');
+    searchBtn.type = 'button';
+    searchBtn.onclick = runSearch;
+
+    const fileInput = el(bar, 'input');
+    fileInput.type = 'file';
+    fileInput.hidden = true;
+    fileInput.onchange = async () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = '';
+      if (!file) return;
+      const targetKb = state.selectedKbId || state.kbBases[0]?.kbId;
+      if (!targetKb) return;
+      try {
+        const fd = new FormData();
+        fd.append('file', file);
+        await req('/api/knowledge/bases/' + encodeURIComponent(targetKb) + '/upload', {
+          method: 'POST',
+          body: fd,
+        });
+        showToast('已入库 ' + file.name);
+        await loadKnowledge();
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    };
+    const upBtn = lgBtn(bar, '+ 上传文档', { tone: 'tinted', cls: 'btn-sm', radius: '10' });
+    upBtn.onclick = () => fileInput.click();
+
+    const newKbBtn = el(bar, 'button', '+ 新建库', 'btn-outline');
+    newKbBtn.type = 'button';
+    newKbBtn.onclick = openCreateKbPopup;
+
+    if (state.kbHits.length) {
+      const hitCard = el(root, 'div', '', 'pv-card');
+      const hHead = el(hitCard, 'div', '', 'pv-card-head');
+      el(hHead, 'h2', '检索结果 (' + state.kbHits.length + ')');
+      const clr = el(hHead, 'button', '清除', 'btn-outline btn-sm');
+      clr.type = 'button';
+      clr.onclick = () => {
+        state.kbHits = [];
+        state.kbQuery = '';
+        renderKnowledge();
+      };
+      for (const h of state.kbHits) {
+        const btn = el(hitCard, 'button', '', 'kb-hit');
+        btn.type = 'button';
+        el(btn, 'strong', h.docTitle + ' · ' + (h.locationLabel || '正文'));
+        el(btn, 'span', Math.round((h.hybridScore || 0) * 100) + '%', 'cap-tag');
+        btn.onclick = () => {
+          const dlg = openPopup(h.docTitle);
+          const meta = el(dlg, 'div', '', 'popup-meta');
+          el(meta, 'span', 'v' + h.docVersion, 'cap-tag');
+          if (h.headingPath) el(meta, 'span', h.headingPath, 'cap-tag');
+          if (h.locationLabel) el(meta, 'span', h.locationLabel, 'cap-tag');
+          el(meta, 'span', '混合分 ' + h.hybridScore, 'cap-tag');
+          const box = el(dlg, 'div', '', 'popup-chunk');
+          el(box, 'p', h.snippet);
+        };
+      }
+    }
+
+    const card = el(root, 'div', '', 'pv-card');
+    if (!state.kbDocs.length) {
+      el(card, 'p', '暂无文档', 'pv-sub');
+    } else {
+      const wrap = el(card, 'div', '', 'pv-table-wrap');
+      const tbl = el(wrap, 'table');
+      const hr = el(tbl, 'tr');
+      ['文档', '格式', '版本', '分块', '操作'].forEach((h) => el(hr, 'th', h));
+      for (const d of state.kbDocs) {
+        const tr = el(tbl, 'tr');
+        const tdTitle = el(tr, 'td');
+        const link = el(tdTitle, 'button', d.title, 'btn-outline btn-sm');
+        link.type = 'button';
+        link.onclick = () => openDocDetailPopup(d.docId);
+        el(tr, 'td', d.fileExt.toUpperCase());
+        el(tr, 'td', 'v' + d.versionNo);
+        el(tr, 'td', String(d.chunkCount), 'num');
+        const tdOp = el(tr, 'td');
+        if (d.owned) {
+          const del = el(tdOp, 'button', '删除', 'btn-danger');
+          del.type = 'button';
+          del.onclick = async () => {
+            try {
+              await req('/api/knowledge/docs/' + encodeURIComponent(d.docId), { method: 'DELETE' });
+              showToast('已删除');
+              await loadKnowledge();
+            } catch (e) {
+              showToast(e.message, true);
+            }
+          };
+        } else {
+          el(tdOp, 'small', '只读', 'pv-sub');
+        }
+      }
+    }
+    requestAnimationFrame(() => window.LiquidGlass?.refreshSurfaces?.());
+  }
+
+  async function loadFiles() {
+    const data = await req('/api/files');
+    state.uploadedFiles = data?.uploaded || [];
+    state.artifactFiles = data?.artifacts || [];
+    renderFiles();
+  }
+
+  async function openFilePreviewPopup(fileId) {
+    try {
+      const detail = await req('/api/files/uploaded/' + encodeURIComponent(fileId));
+      const f = detail.file;
+      const dlg = openPopup(f.fileName);
+      const meta = el(dlg, 'div', '', 'popup-meta');
+      el(meta, 'span', f.fileExt.toUpperCase(), 'cap-tag');
+      el(meta, 'span', fmtBytes(f.sizeBytes), 'cap-tag');
+      if (f.sha256) el(meta, 'span', 'SHA256 ' + f.sha256.slice(0, 12), 'cap-tag');
+      if (detail.tabular) {
+        const tp = detail.tabular;
+        el(meta, 'span', tp.totalRows + ' 行 × ' + tp.columns.length + ' 列', 'cap-tag');
+        if (tp.schema?.length) {
+          const sWrap = el(dlg, 'div', '', 'pv-table-wrap');
+          const st = el(sWrap, 'table');
+          const shr = el(st, 'tr');
+          ['列', '类型', '有效', '合计', '均值'].forEach((h) => el(shr, 'th', h));
+          for (const col of tp.schema) {
+            const tr = el(st, 'tr');
+            el(tr, 'td', col.name);
+            el(tr, 'td', col.inferredType);
+            el(tr, 'td', String(col.nonNullCount), 'num');
+            el(tr, 'td', col.sum == null ? '—' : fmtNum(col.sum), 'num');
+            el(tr, 'td', col.avg == null ? '—' : fmtNum(col.avg), 'num');
+          }
+        }
+        if (tp.previewRows?.length) {
+          const pWrap = el(dlg, 'div', '', 'pv-table-wrap');
+          const pt = el(pWrap, 'table');
+          const phr = el(pt, 'tr');
+          tp.columns.forEach((c) => el(phr, 'th', c));
+          for (const row of tp.previewRows) {
+            const tr = el(pt, 'tr');
+            row.forEach((v) => el(tr, 'td', v || '—'));
+          }
+        }
+      } else {
+        for (const ch of detail.excerptChunks || []) {
+          const box = el(dlg, 'div', '', 'popup-chunk');
+          el(box, 'small', ch.locationLabel || '', 'pv-sub');
+          el(box, 'p', ch.content);
+        }
+      }
+    } catch (e) {
+      showToast(e.message, true);
+    }
+  }
+
+  function renderFiles() {
+    const root = $('view-files');
+    if (!root) return;
+    root.replaceChildren();
+
+    const bar = el(root, 'div', '', 'kb-toolbar');
+    const seg = document.createElement('lg-segmented');
+    seg.className = 'cap-sub-seg';
+    seg.setAttribute('value', state.filesTab);
+    seg.setAttribute('label', '文件分类');
+    [
+      ['uploaded', '上传文件 (' + state.uploadedFiles.length + ')'],
+      ['artifacts', '生成成果 (' + state.artifactFiles.length + ')'],
+    ].forEach(([v, l]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.value = v;
+      b.textContent = l;
+      seg.append(b);
+    });
+    bar.append(seg);
+    seg.addEventListener('change', (e) => {
+      state.filesTab = e.detail?.value || seg.value;
+      renderFiles();
+    });
+
+    const fInput = el(bar, 'input');
+    fInput.type = 'file';
+    fInput.hidden = true;
+    fInput.onchange = async () => {
+      const file = fInput.files?.[0];
+      fInput.value = '';
+      if (!file) return;
+      try {
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('projectId', $('domain')?.value || 'general');
+        fd.append('indexToKb', 'true');
+        await req('/api/files/upload', { method: 'POST', body: fd });
+        showToast('已上传 ' + file.name);
+        await loadFiles();
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    };
+    const upBtn = lgBtn(bar, '+ 上传文件', { tone: 'tinted', cls: 'btn-sm', radius: '10' });
+    upBtn.onclick = () => fInput.click();
+
+    const card = el(root, 'div', '', 'pv-card');
+    if (state.filesTab === 'uploaded') {
+      if (!state.uploadedFiles.length) {
+        el(card, 'p', '暂无上传文件', 'pv-sub');
+      } else {
+        const wrap = el(card, 'div', '', 'pv-table-wrap');
+        const tbl = el(wrap, 'table');
+        const hr = el(tbl, 'tr');
+        ['文件名', '类型', '大小', '时间', '操作'].forEach((h) => el(hr, 'th', h));
+        for (const f of state.uploadedFiles) {
+          const tr = el(tbl, 'tr');
+          el(tr, 'td', f.fileName);
+          el(tr, 'td', f.fileExt.toUpperCase() + (f.tabular ? ' · 表' : ''));
+          el(tr, 'td', fmtBytes(f.sizeBytes), 'num');
+          el(tr, 'td', f.createdAt ? new Date(f.createdAt).toLocaleString('zh-CN') : '—');
+          const tdOp = el(tr, 'td');
+          const ops = el(tdOp, 'div', '', 'pv-actions');
+          const pv = el(ops, 'button', '预览', 'btn-outline btn-sm');
+          pv.type = 'button';
+          pv.onclick = () => openFilePreviewPopup(f.fileId);
+          const dl = el(ops, 'button', '下载', 'btn-outline btn-sm');
+          dl.type = 'button';
+          dl.onclick = () => downloadBinary('/api/files/uploaded/' + encodeURIComponent(f.fileId) + '/download', f.fileName).catch((e) => showToast(e.message, true));
+          const del = el(ops, 'button', '删除', 'btn-danger');
+          del.type = 'button';
+          del.onclick = async () => {
+            try {
+              await req('/api/files/uploaded/' + encodeURIComponent(f.fileId), { method: 'DELETE' });
+              showToast('已删除');
+              await loadFiles();
+            } catch (e) {
+              showToast(e.message, true);
+            }
+          };
+        }
+      }
+    } else {
+      if (!state.artifactFiles.length) {
+        el(card, 'p', '暂无导出成果', 'pv-sub');
+      } else {
+        const wrap = el(card, 'div', '', 'pv-table-wrap');
+        const tbl = el(wrap, 'table');
+        const hr = el(tbl, 'tr');
+        ['文件名', '格式', '大小', '时间', '操作'].forEach((h) => el(hr, 'th', h));
+        for (const a of state.artifactFiles) {
+          const tr = el(tbl, 'tr');
+          el(tr, 'td', a.fileName);
+          el(tr, 'td', a.format.toUpperCase());
+          el(tr, 'td', fmtBytes(a.sizeBytes), 'num');
+          el(tr, 'td', a.createdAt ? new Date(a.createdAt).toLocaleString('zh-CN') : '—');
+          const tdOp = el(tr, 'td');
+          const ops = el(tdOp, 'div', '', 'pv-actions');
+          const dl = el(ops, 'button', '下载', 'btn-outline btn-sm');
+          dl.type = 'button';
+          dl.onclick = () => downloadBinary('/api/files/artifacts/' + encodeURIComponent(a.artifactId) + '/download', a.fileName).catch((e) => showToast(e.message, true));
+          const del = el(ops, 'button', '删除', 'btn-danger');
+          del.type = 'button';
+          del.onclick = async () => {
+            try {
+              await req('/api/files/artifacts/' + encodeURIComponent(a.artifactId), { method: 'DELETE' });
+              showToast('已删除');
+              await loadFiles();
+            } catch (e) {
+              showToast(e.message, true);
+            }
+          };
+        }
+      }
+    }
+    requestAnimationFrame(() => window.LiquidGlass?.refreshSurfaces?.());
+  }
+
   window.PlatformUI = {
     switchView,
     attachReportActions,
+    exportArtifact,
     onLogin() {
       loadDataSources(false).catch(() => {});
       loadCapabilities(false).catch(() => {});

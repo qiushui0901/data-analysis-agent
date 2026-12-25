@@ -29,7 +29,7 @@ class Assistant {
     record Request(@NotBlank @Size(max=64) String domainId, @NotBlank @Size(max=64) String sessionId,
                    @NotBlank @Size(max=128) String clientRequestId, @NotBlank @Size(max=2000) String goal,
                    @Pattern(regexp="quick|standard|deep") String mode, String replyToTurnId, String evidenceTurnId,
-                   @Size(max=64) String skillId) {}
+                   @Size(max=64) String skillId, @Size(max=5) List<String> fileIds) {}
     record Step(Tool tool, Action action, String state, String output) {}
     static class Turn {
         public String selected, runId, sessionId, domainId, goal, mode, replyToTurnId, sourceTurnId, childId, pendingQuestionId;
@@ -38,6 +38,8 @@ class Assistant {
         public List<Tool> plan=new ArrayList<>();
         public List<Step> steps=new ArrayList<>();
         public List<String> evidenceRefs=new ArrayList<>();
+        public List<String> attachedFileIds=new ArrayList<>();
+        public List<KnowledgeFileService.CitationView> citations=new ArrayList<>();
         public StructuredReport report;
         public long createdAt, deadline, evidenceTime;
         public boolean confirmed, needsLlmDecision;
@@ -59,16 +61,19 @@ class Assistant {
     private final AssistantDecider decider;
     private final ToolRegistryService toolRegistry;
     private final SkillRegistryService skillRegistry;
+    private final KnowledgeFileService knowledgeFiles;
     private final ExecutorService pool;
     private final ScheduledExecutorService timer=Executors.newSingleThreadScheduledExecutor();
     private final Map<String,CancellationToken> active=new ConcurrentHashMap<>();
 
     Assistant(JdbcTemplate db,ObjectMapper json,Access access,DataSourceService sources,AgentRuntime runtime,
               RuntimeConfig.Catalog catalog,ModelRouter models,ModelCenterService center,AgentSettings settings,
-              AssistantDecider decider,ToolRegistryService toolRegistry,SkillRegistryService skillRegistry) {
+              AssistantDecider decider,ToolRegistryService toolRegistry,SkillRegistryService skillRegistry,
+              KnowledgeFileService knowledgeFiles) {
         this.db=db; this.json=json; this.access=access; this.sources=sources; this.runtime=runtime;
         this.catalog=catalog; this.models=models; this.center=center; this.settings=settings;
         this.decider=decider; this.toolRegistry=toolRegistry; this.skillRegistry=skillRegistry;
+        this.knowledgeFiles=knowledgeFiles;
         pool=Executors.newFixedThreadPool(settings.workers());
         tools.put(Tool.REPLY,this::reply);
         tools.put(Tool.PROPOSAL,this::reply);
@@ -181,6 +186,17 @@ class Assistant {
         t.runId="t-"+UUID.randomUUID(); t.sessionId=req.sessionId; t.domainId=req.domainId; t.goal=req.goal;
         t.mode=req.mode; t.replyToTurnId=req.replyToTurnId; t.selected=req.evidenceTurnId;
         t.createdAt=System.currentTimeMillis(); t.deadline=t.createdAt+120000;
+        if (req.fileIds != null && !req.fileIds.isEmpty()) {
+            for (String fid : req.fileIds) {
+                if (fid == null || fid.isBlank()) continue;
+                try {
+                    knowledgeFiles.getUploadedFileDetail(u, fid.trim());
+                } catch (NoSuchElementException notFound) {
+                    throw missing();
+                }
+                if (!t.attachedFileIds.contains(fid.trim())) t.attachedFileIds.add(fid.trim());
+            }
+        }
         Turn prev=reference(u,t,t.replyToTurnId);
         Turn src=reference(u,t,req.evidenceTurnId);
         if(src==null && prev!=null) src=hasCards(prev)?prev:reference(u,t,prev.sourceTurnId);
@@ -198,6 +214,12 @@ class Assistant {
             // 已配置真实模型：将自主决策放入后台工作线程执行，避免阻塞请求并支持超时与取消
             t.needsLlmDecision = true;
             t.decisionSource = "LLM_PENDING";
+        }
+
+        if (!t.needsLlmDecision && !t.attachedFileIds.isEmpty()
+                && !t.plan.contains(Tool.KNOWLEDGE) && !t.plan.contains(Tool.DENY)
+                && !t.plan.contains(Tool.STATUS) && !t.plan.contains(Tool.MATH)) {
+            t.plan.add(0, Tool.KNOWLEDGE);
         }
 
         if (!t.needsLlmDecision) {
@@ -438,15 +460,60 @@ class Assistant {
             "\n"+String.join(" / ",src.evidenceRefs)+"\n"+src.steps.stream().map(Step::output).toList();
     }
     private String knowledge(Context c) {
-        String domain=c.turn.domainId;
-        if(!(catalog.domains().get(domain) instanceof KnowledgeProvider kb)) return "当前项目没有可用知识来源。";
-        var docs=kb.listAll(domain).stream().filter(d->c.turn.goal.contains(d.title())||
-            d.tags().stream().anyMatch(tag->c.turn.goal.toLowerCase().contains(tag.toLowerCase()))||
-            has(c.turn.goal,"知识库|有哪些规则")).limit(3).toList();
-        if(docs.isEmpty()) return "未找到匹配的项目规则，无法确认。";
-        var out=new StringBuilder();
-        for(var d:docs) { c.turn.evidenceRefs.add(domain+"/"+d.id()); out.append(d.title()).append("\n").append(d.content()).append("\n"); }
-        return out.toString();
+        String domain = c.turn.domainId;
+        var out = new StringBuilder();
+        var hits = new ArrayList<HybridRetrievalService.RankedHit>();
+
+        // 1. 若当前轮次附加了文件，优先读取文件表格统计/文本分块并生成引用
+        if (c.turn.attachedFileIds != null && !c.turn.attachedFileIds.isEmpty()) {
+            var attached = knowledgeFiles.readAttachedFiles(c.user, c.turn.attachedFileIds);
+            if (!attached.textContext().isBlank()) {
+                out.append(attached.textContext()).append("\n\n");
+            }
+            hits.addAll(attached.pseudoCitations());
+        }
+
+        // 2. 多租户混合检索（个人 / 项目 / 企业公共知识库）
+        var kbHits = knowledgeFiles.search(c.user, c.turn.goal, domain, null, 4);
+        hits.addAll(kbHits);
+
+        if (!hits.isEmpty()) {
+            var savedCitations = knowledgeFiles.saveTurnCitations(c.user, c.turn.runId, hits);
+            c.turn.citations = new ArrayList<>(savedCitations);
+            int idx = 1;
+            for (var cit : savedCitations) {
+                String ref = cit.docTitle() + "@v" + cit.docVersion()
+                        + (cit.locationLabel() != null && !cit.locationLabel().isBlank() ? "/" + cit.locationLabel() : "");
+                if (!c.turn.evidenceRefs.contains(ref)) c.turn.evidenceRefs.add(ref);
+                if (!"attached".equals(cit.kbId())) {
+                    out.append("[").append(idx).append("] ").append(cit.docTitle())
+                            .append(" (v").append(cit.docVersion());
+                    if (cit.locationLabel() != null && !cit.locationLabel().isBlank()) {
+                        out.append(" · ").append(cit.locationLabel());
+                    }
+                    out.append(")\n").append(cit.snippet()).append("\n\n");
+                }
+                idx++;
+            }
+        }
+
+        // 3. 兼容内置项目 KnowledgeProvider 规则文档
+        if (catalog.domains().get(domain) instanceof KnowledgeProvider kb) {
+            var docs = kb.listAll(domain).stream().filter(d -> c.turn.goal.contains(d.title()) ||
+                    d.tags().stream().anyMatch(tag -> c.turn.goal.toLowerCase().contains(tag.toLowerCase())) ||
+                    has(c.turn.goal, "知识库|有哪些规则")).limit(3).toList();
+            for (var d : docs) {
+                c.turn.evidenceRefs.add(domain + "/" + d.id());
+                out.append(d.title()).append("\n").append(d.content()).append("\n");
+            }
+        }
+
+        if (out.isEmpty()) {
+            return catalog.domains().get(domain) instanceof KnowledgeProvider
+                    ? "未在知识库中找到匹配的规则或文档，无法确认。"
+                    : "知识库中未检索到匹配内容，可前往「知识库」上传相关文档后再提问。";
+        }
+        return out.toString().trim();
     }
     private String reply(Context c) throws Exception {
         Turn t=c.turn;

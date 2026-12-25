@@ -378,16 +378,46 @@ const workspace = (() => {
         .catch(warn);
     }
   }
+  function showCitation(cit, index) {
+    dialog("引用 [" + index + "] · " + cit.docTitle);
+    const meta = add(popup, "div", "", "popup-meta");
+    add(meta, "span", "v" + (cit.docVersion || 1), "cap-tag");
+    if (cit.headingPath) add(meta, "span", cit.headingPath, "cap-tag");
+    if (cit.locationLabel) add(meta, "span", cit.locationLabel, "cap-tag");
+    if (typeof cit.score === "number")
+      add(meta, "span", "相关度 " + Math.round(cit.score * 100) + "%", "cap-tag");
+    const box = add(popup, "div", "", "popup-chunk");
+    add(box, "p", cit.snippet || "");
+  }
+  function renderCitations(parent, citations) {
+    if (!Array.isArray(citations) || !citations.length) return;
+    const bar = add(parent, "div", "", "citation-bar");
+    citations.forEach((cit, idx) => {
+      const b = button(
+        bar,
+        "[" + (idx + 1) + "] " + cit.docTitle + (cit.locationLabel ? " · " + cit.locationLabel : ""),
+        () => showCitation(cit, idx + 1),
+      );
+      b.className = "citation-pill";
+    });
+  }
   function renderMessage(parent, data) {
     messageHosts.set(data, parent);
     const r = data.report;
-    if (data.evidenceRefs?.length)
+    if (data.evidenceRefs?.length && !data.citations?.length)
       add(parent, "small", "来源 · " + data.evidenceRefs.join(" · "));
     if (data.plan && !r.evidenceCards?.length) {
       add(parent, "p", r.executiveSummary).style.whiteSpace = "pre-wrap";
-      button(parent, "导出 Markdown", () =>
+      renderCitations(parent, data.citations);
+      const actRow = add(parent, "div", "", "msg-export-row");
+      button(actRow, "导出 Markdown", () =>
         download("回答.md", r.executiveSummary, "text/markdown"),
       );
+      if (data.runId && window.PlatformUI?.exportArtifact) {
+        button(actRow, "导出 Excel", () =>
+          window.PlatformUI.exportArtifact(data.runId, "xlsx"),
+        );
+      }
       return;
     }
     add(
@@ -395,6 +425,7 @@ const workspace = (() => {
       "p",
       r.executiveSummary || r.rawFallbackText || r.conclusions?.[0]?.statement,
     );
+    renderCitations(parent, data.citations);
     if (
       !r.evidenceCards?.length &&
       !r.chartSpecs?.length &&

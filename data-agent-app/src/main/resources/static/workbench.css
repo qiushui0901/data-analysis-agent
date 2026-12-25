@@ -429,3 +429,116 @@ body.empty article#view-workbench {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* ==================== v0.8 知识库、文件与精简交互样式 ==================== */
+@media (min-width: 941px) {
+  #top-nav .plat-tab {
+    padding: 0 10px;
+    font-size: 13px;
+  }
+}
+
+.attached-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.attached-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.attached-del {
+  padding: 0 3px;
+  font-size: 13px;
+  color: inherit;
+  background: transparent;
+}
+
+.citation-bar,
+.msg-export-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.citation-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-ring);
+}
+
+.popup-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+
+.popup-chunk {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong);
+  margin: 8px 0;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.kb-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.kb-toolbar input[type='search'],
+.kb-toolbar select {
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-solid);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.kb-toolbar input[type='search'] {
+  flex: 1 1 200px;
+  min-width: 140px;
+}
+
+.kb-hit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong);
+  margin-bottom: 8px;
+}
+
+.kb-hit:hover {
+  border-color: var(--accent-ring);
+}
+
+#view-knowledge .pv-card,
+#view-files .pv-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
