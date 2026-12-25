@@ -30,6 +30,7 @@ class Access {
     @Bean AuthorizationProvider permissions(org.springframework.beans.factory.ObjectProvider<DataSourceService> dataSources) {
         return (tenant, owner, domain, permission, scope) -> {
             if (!accounts.containsKey(owner) || !accounts.get(owner).tenant().equals(tenant)) return false;
+            if (!accounts.get(owner).allowed(AssistantPlan.Tool.ANALYSIS)) return false;
             DataSourceService ds = dataSources.getIfAvailable();
             return ds == null || ds.canAccessDomain(tenant, owner, domain);
         };
@@ -51,7 +52,7 @@ class Access {
         // All mutations require application/json, including cancellation. No CORS.
         return http.csrf(c -> c.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(a -> a.requestMatchers("/actuator/health", "/", "/index.html", "/app.js", "/platform.js", "/app.css", "/favicon.svg", "/favicon.ico", "/vendor/**").permitAll()
+                .authorizeHttpRequests(a -> a.requestMatchers("/actuator/health", "/", "/index.html", "/app.js", "/platform.js", "/workbench.js", "/workbench.css", "/app.css", "/favicon.svg", "/favicon.ico", "/vendor/**").permitAll()
                         .anyRequest().authenticated())
                 .httpBasic(org.springframework.security.config.Customizer.withDefaults()).build();
     }

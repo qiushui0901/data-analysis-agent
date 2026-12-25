@@ -20,7 +20,11 @@ record AgentSettings(@NotBlank String root, @Min(2) @Max(32) int workers,
     Path directory() { return Path.of(root).toAbsolutePath().normalize(); }
     record Account(@NotNull @Pattern(regexp="[A-Za-z0-9_-]{1,64}") String name,
                    @NotNull @Pattern(regexp="[A-Za-z0-9_-]{1,64}") String tenant,
-                   String password) {
+                   String password, List<AssistantPlan.Tool> assistantTools) {
+        boolean allowed(AssistantPlan.Tool tool) {
+            return assistantTools == null || assistantTools.contains(tool) ||
+                tool == AssistantPlan.Tool.DENY || tool == AssistantPlan.Tool.CLARIFY || tool == AssistantPlan.Tool.STATUS;
+        }
         @Override public String toString() { return name; }
     }
 }

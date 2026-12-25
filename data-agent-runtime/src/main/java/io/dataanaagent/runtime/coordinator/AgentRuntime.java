@@ -406,7 +406,9 @@ public final class AgentRuntime implements AutoCloseable {
         state.tenantId = run.tenantId();
         state.rebuildTemplatesFromEvidence(protectedCols);
         BudgetSnapshot budgetSnap = readJson(run.budgetJson(), BudgetSnapshot.class);
-        BudgetLedger budget = BudgetLedger.restore(budgetSnap);
+        BudgetLedger budget = BudgetLedger.restore(budgetSnap,
+                run.clientRequestId() != null && run.clientRequestId().startsWith("t-")
+                        ? java.math.BigDecimal.ONE : null);
 
         if (!recovery.markedUnknownSteps().isEmpty()) {
             for (StepRecord unknown : recovery.markedUnknownSteps()) {

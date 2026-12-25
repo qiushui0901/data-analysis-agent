@@ -93,6 +93,7 @@ async function test(port) {
       });
       await p.waitForSelector('#example');
       await shot('empty');
+      await p.selectOption('#domain','ecommerce');
       await click('#example');
       await click('#submit');
       await p.mouse.move(2, 2);
@@ -144,13 +145,66 @@ async function test(port) {
       await click('.ref');
       await click('#card0 summary');
       await shot('drill');
-      await p.fill('#goal', '<img src=x onerror=alert(1)>');
+      await click('#pages button:text-is("数据")');
+      await click('#detail th button');
+      await p.locator('#detail input').first().fill('EU');
+      if ((await p.locator('#detail table').first().locator('tr').count()) !== 2)
+        throw Error('filter');
+      const csv = p.waitForEvent('download');
+      await click('#detail button:text-is("导出 CSV")');
+      await csv;
+      await click('#pages button:text-is("SQL")');
+      await p.waitForSelector('#detail pre');
+      await p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      await click('#detail button:text-is("复制 SQL")');
+      await p.waitForFunction(
+        async () =>
+          (await navigator.clipboard.readText()) ===
+          document.querySelector('#detail pre').textContent,
+      );
+      await click('#pages button:text-is("执行过程")');
+      await p.waitForSelector('#detail li');
+      if (width > 940) {
+        const grip = await p.locator('#resize').boundingBox();
+        const before = await p.locator('#results').boundingBox();
+        await p.mouse.move(grip.x + 6, grip.y + 120);
+        await p.mouse.down();
+        await p.mouse.move(grip.x - 35, grip.y + 120);
+        await p.mouse.up();
+        if ((await p.locator('#results').boundingBox()).width <= before.width)
+          throw Error('resize');
+        await click('#expand');
+        await p.waitForSelector('#results.full');
+        await click('#expand');
+      }
+      await click('#dismiss');
+      let runs = 0;
+      p.on('request', (r) => {
+        if (r.method() === 'POST' && r.url().endsWith('/api/runs')) runs++;
+      });
+      await p.fill('#goal', '换成折线图');
+      await click('#submit');
+      await p.waitForSelector('#answer .artifact:nth-of-type(2)');
+      if (runs || (await p.isVisible('#results'))) throw Error('requery or reopened');
+      await p.locator('#answer .artifact').last().click();
+      await p.waitForSelector('#detail canvas');
+      const png = p.waitForEvent('download');
+      await click('#detail button:text-is("下载 PNG")');
+      await png;
+      await p.selectOption('#version', '0');
+      await p.waitForSelector('#card0');
+      await click('#dismiss');
+      await p.fill('#goal', '<img src=x onerror=alert(1)> 统计 GMV');
       await click('#submit');
       await p.waitForFunction(
         () =>
           document.querySelector('#title').textContent.startsWith('<img') &&
-          document.querySelector('#card0'),
+          document.querySelector('#answer .artifact'),
       );
+      await click('#answer .artifact');
+      await p.waitForSelector('#card0');
+      await p.waitForSelector('#past .artifact:nth-of-type(2)');
+      if (width < 500) await click('#dismiss');
       if (await p.locator('img').count()) throw Error('html');
       await click(width < 500 ? '#reset' : '#fresh');
       await p.selectOption('#domain', 'saas');
@@ -171,7 +225,13 @@ async function test(port) {
         await shot('saas');
       }
       if (width < 500) await click('#menu');
-      await p.locator('nav button').last().click();
+      await p
+        .locator('#history .entry button:first-child')
+        .filter({ hasText: '<img' })
+        .first()
+        .click();
+      await p.waitForSelector('#answer .artifact');
+      if (!(await p.isVisible('#results'))) await click('#answer .artifact');
       await p.waitForSelector('#card0');
       console.log(
         'history restored',
@@ -182,6 +242,48 @@ async function test(port) {
           sessionStorage.length,
         ]),
       );
+      await click('#dismiss');
+      if (width < 500) await click('#menu');
+      else {
+        await click('#fold');
+        if ((await p.locator('#side').boundingBox()).width !== 56) throw Error('fold');
+        await click('#fold');
+      }
+      await click('#identity');
+      await click('#popup button:text-is("外观")');
+      await p.selectOption('#popup select', 'dark');
+      await p.waitForSelector('html[data-theme=dark]');
+      await click('#popup button:text-is("分析偏好")');
+      await p.locator('#popup select').first().selectOption('quick');
+      await p.keyboard.press('Escape');
+      await p.keyboard.press('Control+k');
+      await p.fill('#popup input', 'GMV');
+      await p.waitForSelector('#popup .entry');
+      await p.keyboard.press('Escape');
+      if (width < 500 && !(await p.isVisible('#side'))) await click('#menu');
+      await p.locator('#history .entry button.active').click({ button: 'right' });
+      await click('#popup button:text-is("重命名")');
+      await p.fill('#popup input', '测试任务' + width);
+      await click('#popup button:text-is("保存")');
+      await p.waitForSelector('#history span:text-is("测试任务' + width + '")');
+      await click('#history .entry button.active + button');
+      await click('#popup button:text-is("置顶")');
+      await p.waitForSelector('#history small:text-is("置顶")');
+      await p.waitForSelector('#history .entry button.active + button');
+      await p.screenshot({ path: 'target/sidebar' + width + '.png' });
+      console.log('sidebar and preferences OK', width);
+      await click('#fresh');
+      await p.selectOption('#domain', 'general');
+      await p.fill('#goal', '帮我写春节公告');
+      await click('#submit');
+      await p.waitForSelector('#answer p:text-matches("草稿")');
+      if(await p.isVisible('#results')) throw Error('unexpected result panel');
+      await p.fill('#goal','12*25');
+      await click('#submit');
+      await p.waitForSelector('#answer p:text-matches("300")');
+      await p.waitForSelector('#past p:text-matches("草稿")');
+      await shot('assistant');
+      console.log('General drafting and computation OK',width);
       await p.close();
     }
   } catch (e) {

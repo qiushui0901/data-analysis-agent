@@ -79,13 +79,42 @@ class JdbcContext implements SessionStore, ExperienceStore {
                 && InMemoryExperienceStore.matchesScope(e, tenant, domain, project, user)).toList();
     }
 
-    record Item(String runId, String domainId, String sessionId, String goal, String state, Instant createdAt) {}
+    record Item(String runId, String domainId, String sessionId, String goal, String state, Instant createdAt,
+                String title, boolean pinned, boolean archived) {}
 
     List<Item> history(AgentSettings.Account a, int offset) {
         return db.query("""
-                SELECT run_id,domain_id,session_id,goal,state,created_at FROM agent_run
-                WHERE tenant_id=? AND owner_id=? ORDER BY created_at DESC,run_id DESC LIMIT 50 OFFSET ?
+                SELECT r.run_id,r.domain_id,r.session_id,r.goal,r.state,r.created_at,s.title,s.pinned,s.archived
+                FROM (
+                  SELECT run_id,domain_id,session_id,goal,state,created_at,tenant_id,owner_id FROM agent_run
+                  WHERE NOT EXISTS (SELECT 1 FROM assistant_turn t WHERE t.child_id=agent_run.run_id)
+                  UNION ALL
+                  SELECT id,project,session_id,goal,state,created_at,tenant_id,owner_id FROM assistant_turn
+                ) r LEFT JOIN workspace_project_session s USING (tenant_id,owner_id,domain_id,session_id)
+                WHERE r.tenant_id=? AND r.owner_id=? AND COALESCE(s.removed,FALSE)=FALSE
+                AND (r.domain_id IN ('ecommerce','saas','general') OR EXISTS (
+                  SELECT 1 FROM agent_datasource ds WHERE ds.tenant_id=r.tenant_id AND ds.owner_id=r.owner_id
+                  AND ds.datasource_id=r.domain_id))
+                ORDER BY r.created_at DESC,r.run_id DESC LIMIT 50 OFFSET ?
                 """, (rs,n) -> new Item(rs.getString(1),rs.getString(2),rs.getString(3),
-                rs.getString(4),rs.getString(5),rs.getTimestamp(6).toInstant()), a.tenant(), a.name(), offset);
+                rs.getString(4),rs.getString(5),rs.getTimestamp(6).toInstant(),rs.getString(7),
+                rs.getBoolean(8),rs.getBoolean(9)), a.tenant(), a.name(), offset);
+    }
+
+    void organize(AgentSettings.Account a, String domain, String session, Runs.Organization o) {
+        db.update("""
+                MERGE INTO workspace_project_session (tenant_id,owner_id,domain_id,session_id,title,pinned,archived,removed)
+                KEY(tenant_id,owner_id,domain_id,session_id) VALUES(?,?,?,?,?,?,?,?)
+                """, a.tenant(), a.name(), domain, session, o.title(), o.pinned(), o.archived(), o.removed());
+    }
+
+    void appendChart(String id, Runs.ChartEdit edit) {
+        db.update("INSERT INTO workspace_chart(run_id,prompt,kind,evidence_index) VALUES(?,?,?,?)",
+                id, edit.prompt(), edit.kind(), edit.index());
+    }
+
+    List<Runs.ChartEdit> charts(String id) {
+        return db.query("SELECT prompt,kind,evidence_index FROM workspace_chart WHERE run_id=? ORDER BY revision",
+                (rs,n) -> new Runs.ChartEdit(rs.getString(1),rs.getString(2),rs.getInt(3)), id);
     }
 }

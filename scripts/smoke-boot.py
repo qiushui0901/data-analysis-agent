@@ -19,6 +19,7 @@ jar, = (root / "data-agent-app/target").glob("data-agent-app-*.jar")
 password = secrets.token_urlsafe()
 accounts = [dict(name=user, tenant=tenant, password=password)
             for user, tenant in [('alice','one'), ('bob','one'), ('eve','two')]]
+accounts.append(dict(name="limited",tenant="one",password=password,assistantTools=["REPLY"]))
 config = {"agent": {"accounts": accounts, "model": "mock"}}
 java = str(Path(os.environ["JAVA_HOME"]) / "bin/java") if "JAVA_HOME" in os.environ else "java"
 log = root / "target/smoke.log"
@@ -97,6 +98,9 @@ with tempfile.TemporaryDirectory(dir=log.parent) as temp:
         for user in ["bob", "eve"]:
             call(path, user=user, status=404)
             call(path+"/events", user=user, status=404)
+            call(path+"/charts", user=user, status=404)
+            call(path+"/charts", dict(prompt="换图", kind="bar", index=0), user=user, status=404)
+            call(path+"/organization", dict(removed=True), user=user, status=404)
             call(path+"/cancel", {}, user=user, status=404)
             call(path+"/clarify", dict(questionId="a", answer="b"), user=user, status=404)
             assert call(api, body, user=user, status=202)["runId"] != run["runId"]
@@ -132,11 +136,16 @@ with tempfile.TemporaryDirectory(dir=log.parent) as temp:
         print("Cancel, clarify, SaaS and metrics OK")
         first=api+"/"+runs[0]["runId"]
         pending=api+"/"+call(api,dict(data,clientRequestId="restored"),status=202)["runId"]
+        edit = dict(prompt="换成折线图", kind="line", index=0)
+        assert call(first+"/charts", edit) == edit
+        call(first+"/organization", dict(title="saved", pinned=True))
         question=wait(pending,"WAITING_USER")["pendingQuestionId"]
     with boot(url):
         assert call(first+"/events")==events
         assert call(first)["report"]["evidenceCards"]
         assert len(call(api))==4
+        assert call(first+"/charts") == [edit]
+        assert any(i["title"] == "saved" and i["pinned"] for i in call(api))
         for user in ["bob","eve"]:
             assert len(call(api,user=user))==1
             call(pending,user=user,status=404)
@@ -144,6 +153,55 @@ with tempfile.TemporaryDirectory(dir=log.parent) as temp:
         assert wait(pending,"COMPLETED")["report"]["evidenceCards"]
         print("File DB restart, history isolation, event replay and pending clarification OK")
 
+
+assistant=api+"/assistant"
+def turn(goal, key, domain="general", parent=None, session="assistant"):
+    request=dict(goal=goal,domainId=domain,clientRequestId=key,sessionId=session,replyToTurnId=parent)
+    result=call(assistant,request)
+    assert call(assistant,request)["runId"]==result["runId"]
+    return assistant+"/"+result["runId"]
+
+with tempfile.TemporaryDirectory(dir=log.parent) as temp:
+    url="jdbc:h2:file:"+temp+"/assistant;DB_CLOSE_ON_EXIT=FALSE"
+    with boot(url):
+        for idx,goal in enumerate(["你好","帮我写春节公告","什么是次日留存率","为什么只有部分结果","12*25","删除数据库","最新流水是多少，禁止查库"]):
+            t=wait(turn(goal,str(idx)),"COMPLETED")
+            assert not t["childId"] and not t["modelCalls"] and not t["report"]["evidenceCards"]
+        assert len(call(api))==7
+        assert "ANALYSIS" not in call(assistant+"/capabilities",user="limited")
+        call(assistant,dict(domainId="ecommerce",sessionId="s",clientRequestId="deny",goal="GMV"),user="limited",status=403)
+        call(api,dict(domainId="ecommerce",sessionId="s",clientRequestId="deny",goal="GMV"),user="limited",status=403)
+        call(assistant, dict(domainId="private",sessionId="s",clientRequestId="bad",goal="查询销售额"),status=403)
+        knowledge=wait(turn("知识库中的GMV规则","k","ecommerce"),"COMPLETED")
+        assert knowledge["evidenceRefs"] and not knowledge["childId"]
+        path=turn("统计 GMV 并写活动方案和推送文案","mix","ecommerce")
+        mixed=wait(path,"COMPLETED")
+        assert mixed["childId"] and mixed["evidenceRefs"] and len(mixed["steps"])==3
+        call(api+"/"+mixed["runId"]+"/organization",dict(title="project-specific",pinned=True))
+        assert all(not i["pinned"] for i in call(api) if i["domainId"]=="general")
+        for user in ["bob","eve"]:
+            call(path,user=user,status=404)
+            call(path+"/cancel",{},user=user,status=404)
+        call(assistant,dict(domainId="saas",goal="总结",sessionId="assistant",clientRequestId="x",replyToTurnId=mixed["runId"]),status=404)
+        memo=wait(turn("总结刚才的结论","memo","ecommerce",mixed["runId"]),"COMPLETED")
+        assert not memo["childId"] and memo["evidenceRefs"]==mixed["evidenceRefs"]
+        chart=wait(turn("换成折线图","line","ecommerce",memo["runId"]),"COMPLETED")
+        assert not chart["childId"] and chart["chart"]=="line" and chart["sourceTurnId"]==mixed["runId"]
+        partial=wait(turn("剔除不存在的维度后算占比","missing","ecommerce",chart["runId"]),"PARTIAL")
+        assert partial["childId"] and len(partial["steps"])==1
+        retried=call(assistant+"/"+partial["runId"]+"/retry",{})
+        assert retried["childId"]==partial["childId"]
+        wait(assistant+"/"+partial["runId"],"PARTIAL")
+        waiting=turn("[clarify] MRR","pending","saas")
+        question=wait(waiting,"WAITING_USER")["pendingQuestionId"]
+        print("Assistant direct, status, knowledge, isolation, mixed, reuse, insufficient evidence and retry OK")
+    with boot(url):
+        assert call(path)["evidenceRefs"]==mixed["evidenceRefs"]
+        assert call(waiting)["pendingQuestionId"]==question
+        call(waiting+"/cancel",{})
+        cancelled=wait(waiting,"CANCELLED")
+        wait(api+"/"+cancelled["childId"],"CANCELLED")
+        print("Assistant restart and delegated cancellation OK")
 
 key=secrets.token_urlsafe()
 seen=[]
@@ -170,7 +228,9 @@ class LocalModel(BaseHTTPRequestHandler):
             time.sleep(4)
             self.close_connection=True
             return
-        if "bad-test" in prompt:
+        if "assistant-good" in prompt:
+            content=json.dumps(dict(answer="valid response"))
+        elif "bad-test" in prompt:
             content=[]
         elif model=="review":
             content=json.dumps(dict(status="PASS",issues=[],remainingGoal=""))
@@ -201,6 +261,14 @@ with ThreadingHTTPServer(("127.0.0.1",0),LocalModel) as local:
             failed=wait(create(name),"FAILED")
             assert reason in failed["report"]["stopReason"],failed["report"]["stopReason"]
             assert key not in json.dumps(failed)
+        count=len(seen)
+        status=wait(turn("为什么只有部分结果","local-status"),"COMPLETED")
+        assert len(seen)==count and not status["childId"]
+        invalid=wait(turn("assistant-invalid","invalid"),"FAILED")
+        assert not invalid["childId"] and invalid["modelCalls"]==1
+        good=wait(turn("assistant-good","good"),"COMPLETED")
+        assert good["report"]["executiveSummary"]=="valid response" and not good["childId"]
+        print("Assistant HTTP answer, zero-model status and malformed response fail-closed OK")
         started.clear()
         path=create("slow-test-cancel")
         assert started.wait(3)

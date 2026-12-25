@@ -19,12 +19,14 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 class Runs {
     private final AgentRuntime runtime;
     private final Access access;
+    private final Assistant assistant;
     private final EventStreamService events;
 
     private final JdbcContext context;
     private final DataSourceService dataSources;
 
-    Runs(AgentRuntime runtime, Access access, EventStreamService events, JdbcContext context, DataSourceService dataSources) {
+    Runs(Assistant assistant, AgentRuntime runtime, Access access, EventStreamService events, JdbcContext context, DataSourceService dataSources) {
+        this.assistant=assistant;
         this.context = context;
         this.dataSources = dataSources;
         this.runtime = runtime;
@@ -47,7 +49,7 @@ class Runs {
     }
 
     private RunRecord owned(String id, AgentSettings.Account a) {
-        return runtime.findRun(id).filter(r -> a.tenant().equals(r.tenantId()) && a.name().equals(r.ownerId()))
+        return runtime.findRun(id).filter(r -> a.allowed(AssistantPlan.Tool.ANALYSIS) && dataSources.canAccessDomain(a.tenant(),a.name(),r.domainId())).filter(r -> a.tenant().equals(r.tenantId()) && a.name().equals(r.ownerId()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
     }
 
@@ -55,7 +57,7 @@ class Runs {
     @ResponseStatus(HttpStatus.ACCEPTED)
     View create(Principal principal, @Valid @RequestBody Create request) {
         var a = access.account(principal.getName());
-        if (!dataSources.canAccessDomain(a.tenant(), a.name(), request.domainId())) {
+        if (!a.allowed(AssistantPlan.Tool.ANALYSIS) || !dataSources.canAccessDomain(a.tenant(), a.name(), request.domainId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No access to datasource: " + request.domainId());
         }
         var r = runtime.createRun(new AgentRuntime.CreateRunRequest(a.tenant(), a.name(), request.sessionId(),
@@ -68,6 +70,41 @@ class Runs {
     java.util.List<JdbcContext.Item> history(Principal principal, @RequestParam(value="offset", defaultValue="0") int offset) {
         if (offset < 0) throw new IllegalArgumentException();
         return context.history(access.account(principal.getName()), offset);
+    }
+
+    record Organization(@Size(max=120) String title, boolean pinned, boolean archived, boolean removed) {}
+    record ChartEdit(@NotBlank @Size(max=2000) String prompt,
+                     @NotNull @Pattern(regexp="bar|line|pie") String kind, @Min(0) int index) {}
+
+    @PostMapping("/{id}/organization")
+    Organization organize(Principal principal, @PathVariable("id") String id, @Valid @RequestBody Organization change) {
+        var account = access.account(principal.getName());
+        if(id.startsWith("t-")) {
+            var t=assistant.owned(account,id);
+            context.organize(account,t.domainId,t.sessionId,change);
+        } else {
+            var r=owned(id,account);
+            context.organize(account,r.domainId(),r.sessionId(),change);
+        }
+        return change;
+    }
+
+    @PostMapping("/{id}/charts")
+    ChartEdit append(Principal principal, @PathVariable("id") String id, @Valid @RequestBody ChartEdit edit) {
+        var user=access.account(principal.getName());
+        if(!user.allowed(AssistantPlan.Tool.EDIT)) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        var report = id.startsWith("t-") ? assistant.owned(user,id).report : runtime.extractReport(owned(id, user));
+        if (report == null || edit.index() >= report.evidenceCards().size())
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        context.appendChart(id, edit);
+        return edit;
+    }
+
+    @GetMapping("/{id}/charts")
+    java.util.List<ChartEdit> charts(Principal principal, @PathVariable("id") String id) {
+        if(id.startsWith("t-")) assistant.owned(access.account(principal.getName()),id);
+        else owned(id, access.account(principal.getName()));
+        return context.charts(id);
     }
 
     @GetMapping("/{id}")

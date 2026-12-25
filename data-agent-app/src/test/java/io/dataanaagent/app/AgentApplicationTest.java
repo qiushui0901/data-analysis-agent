@@ -53,6 +53,19 @@ class AgentApplicationTest {
             assertThat(experiences.listByScope(ExperienceScope.USER)).isNotEmpty();
         });
         assertThat(api.postForObject("/api/runs", body, Runs.View.class).runId()).isEqualTo(id);
+        var path = "/api/runs/" + id;
+        var edit = new Runs.ChartEdit("换成折线图", "line", 0);
+        api.postForObject(path + "/charts", edit, Runs.ChartEdit.class);
+        assertThat(api.getForObject(path + "/charts", Runs.ChartEdit[].class)).containsExactly(edit);
+        assertThat(api.postForEntity(path + "/charts",
+                new Runs.ChartEdit("换图", "bar", 1000), String.class).getStatusCode().value()).isEqualTo(400);
+        api.postForObject(path + "/organization",
+                new Runs.Organization("测试标题", true, true, false), Runs.Organization.class);
+        assertThat(api.getForObject("/api/runs", JdbcContext.Item[].class)).anyMatch(item ->
+                id.equals(item.runId()) && item.pinned() && item.archived() && "测试标题".equals(item.title()));
+        api.postForObject(path + "/organization",
+                new Runs.Organization(null, false, false, true), Runs.Organization.class);
+        assertThat(api.getForObject("/api/runs", JdbcContext.Item[].class)).noneMatch(item -> id.equals(item.runId()));
         assertThat(repo.listEventsAfter(id, 0, 200)).filteredOn(e -> "done".equals(e.eventType())).hasSize(1);
     }
 }

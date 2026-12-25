@@ -108,10 +108,12 @@ async function run(port) {
     await page.waitForSelector('#view-workbench:not([hidden])');
     await page.fill('#goal', '统计当前数据集各维度销售额与记录数');
     await page.click('#submit');
+    await page.getByText("确认只读查询", {exact:true}).click();
     await page.waitForSelector('#card0');
     await checkNoOverflow(page, 'workbench-csv-result@1366');
     console.log('1366 Workbench analysis on dynamic CSV datasource OK');
 
+    await page.click('#dismiss');
     // 2. Model Management Center
     await openTab(page, 'models', 1366);
     await page.getByRole('button', { name: '+ 添加模型配置' }).click();

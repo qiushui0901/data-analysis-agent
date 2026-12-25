@@ -7,13 +7,15 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
-    <title>DataAnaAgent · 智能数据分析工作台</title>
+    <title>DataAnaAgent · 企业助手</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link id="liquid-glass-components" rel="stylesheet" href="/vendor/liquidglass/components.css" />
     <link rel="stylesheet" href="/app.css" />
     <script type="module" src="/vendor/liquidglass/boot.js"></script>
     <script defer src="/app.js"></script>
     <script defer src="/platform.js"></script>
+    <script defer src="/workbench.js"></script>
+    <link rel="stylesheet" href="/workbench.css" />
   </head>
   <body>
     <div id="lg-ambient" aria-hidden="true"></div>
@@ -101,13 +103,14 @@
           <div class="side-inner">
             <header class="side-head">
               <strong class="brand">DataAnaAgent</strong
-              ><button type="button" class="mobile icon-btn" id="closeMenu">关闭</button>
+              ><button id="fold" title="收起或展开侧栏">☰</button><button type="button" class="mobile icon-btn" id="closeMenu">关闭</button>
             </header>
 
             <div class="mobile-plat-nav" role="tablist" aria-label="移动端平台功能导航">
               <button type="button" class="plat-tab is-active" data-view="workbench" role="tab" aria-selected="true">分析工作台</button>
               <button type="button" class="plat-tab" data-view="datasources" role="tab" aria-selected="false">数据源与语义</button>
               <button type="button" class="plat-tab" data-view="models" role="tab" aria-selected="false">模型管理中心</button>
+              <button type="button" class="plat-tab" data-view="capabilities" role="tab" aria-selected="false">能力扩展</button>
               <button type="button" class="plat-tab" data-view="traces" role="tab" aria-selected="false">Agent Trace</button>
               <button type="button" class="plat-tab" data-view="benchmarks" role="tab" aria-selected="false">评测中心</button>
             </div>
@@ -120,14 +123,15 @@
               button-class="fresh-btn"
               radius="14"
               backdrop="#lg-ambient"
-              >新建分析</lg-button
+              >新建会话</lg-button
             >
 
-            <small class="side-section-label">历史分析</small>
-            <nav aria-label="历史分析" id="history"></nav>
+            <div id="shortcuts"></div>
+            <small class="side-section-label">历史会话</small>
+            <nav aria-label="历史会话" id="history"></nav>
             <button type="button" id="more" hidden>加载更多</button>
             <footer class="side-foot">
-              <span id="identity"></span>
+              <button id="identity" title="个人菜单"></button>
               <button type="button" id="logout">退出</button>
             </footer>
           </div>
@@ -152,6 +156,7 @@
               <button type="button" class="plat-tab is-active" data-view="workbench" role="tab" aria-selected="true" aria-current="page">分析工作台</button>
               <button type="button" class="plat-tab" data-view="datasources" role="tab" aria-selected="false">数据源与语义</button>
               <button type="button" class="plat-tab" data-view="models" role="tab" aria-selected="false">模型管理中心</button>
+              <button type="button" class="plat-tab" data-view="capabilities" role="tab" aria-selected="false">能力扩展</button>
               <button type="button" class="plat-tab" data-view="traces" role="tab" aria-selected="false">Agent Trace</button>
               <button type="button" class="plat-tab" data-view="benchmarks" role="tab" aria-selected="false">评测中心</button>
             </lg-navbar>
@@ -162,14 +167,15 @@
               <button type="button" value="light">亮色</button>
               <button type="button" value="dark">暗色</button>
             </lg-segmented>
-            <button type="button" id="reset">新建分析</button>
+            <button type="button" id="reset">新建会话</button>
           </div>
         </header>
 
         <div class="workbench-subbar" id="workbench-controls">
           <div class="subbar-left">
             <label class="picker">
-              <select id="domain" aria-label="示例领域">
+              <select id="domain" aria-label="选择项目或通用模式">
+                <option value="general">通用 · 无数据源</option>
                 <option value="ecommerce">电商交易</option>
                 <option value="saas">SaaS 订阅</option>
               </select>
@@ -183,13 +189,13 @@
           </div>
           <div class="subbar-right">
             <span id="state" role="status"></span>
-            <button type="button" id="cancel" hidden>取消分析</button>
+            <button type="button" id="cancel" hidden>停止</button>
           </div>
         </div>
 
         <article id="view-workbench">
           <div id="mark" aria-hidden="true"></div>
-          <h1 id="title"></h1>
+          <div id="past"></div><h1 id="title"></h1>
 
           <section id="live" hidden>
             <lg-panel
@@ -205,7 +211,7 @@
               <div class="live-inner">
                 <div id="matrix" aria-hidden="true"></div>
                 <div class="live-copy">
-                  <span class="live-kicker">Agent 实时推理执行中</span>
+                  <span class="live-kicker">助手正在处理</span>
                   <div id="phases"></div>
                 </div>
               </div>
@@ -217,10 +223,18 @@
             <ol id="steps"></ol>
           </details>
 
-          <section id="report"></section>
+          <section id="answer"></section>
+          <section id="results" hidden aria-label="分析成果">
+            <div id="resize"></div>
+            <div class="result-head"><strong>分析成果</strong><select id="version" aria-label="历史版本"></select>
+              <button id="exportResult">导出</button><button id="expand">全屏</button><button id="dismiss" aria-label="关闭成果">×</button>
+            </div>
+            <div id="pages"></div>
+            <div id="content"><section id="report"></section><div id="detail"></div></div>
+          </section>
 
           <form id="ask">
-            <label id="prompt" for="goal">分析问题</label>
+            <label id="prompt" for="goal">提问、写作或分析</label>
             <lg-panel
               class="compose"
               tone="light"
@@ -234,7 +248,14 @@
               <div class="compose-inner">
                 <textarea id="goal" required maxlength="2000" rows="2"></textarea>
                 <div class="row compose-actions">
-                  <button id="example" type="button" class="compose-secondary">填入示例</button>
+                  <div class="compose-tools">
+                    <button id="example" type="button" class="compose-secondary">填入示例</button>
+                    <label class="skill-picker" title="选择自动匹配或指定技能">
+                      <select id="skill-select" aria-label="选择执行技能">
+                        <option value="auto">技能：自动匹配</option>
+                      </select>
+                    </label>
+                  </div>
                   <lg-button
                     class="submit-wrap"
                     tone="tinted"
@@ -243,7 +264,7 @@
                     button-class="primary"
                     radius="capsule"
                     backdrop="#lg-ambient"
-                    >开始分析</lg-button
+                    >发送</lg-button
                   >
                 </div>
               </div>
@@ -259,20 +280,21 @@
               <span class="chip-tag">SaaS</span>
               <span>MRR 套餐拆解</span>
             </button>
-            <button type="button" class="quick-chip" data-prompt="分析当前数据源的核心指标趋势与主要异常驱动因子">
+            <button type="button" class="quick-chip" data-domain="general" data-prompt="帮我写一份春节活动公告">
               <span class="chip-tag">通用</span>
-              <span>全维度异常诊断</span>
+              <span>起草活动公告</span>
             </button>
           </div>
         </article>
 
         <section id="view-datasources" class="platform-view" hidden></section>
         <section id="view-models" class="platform-view" hidden></section>
+        <section id="view-capabilities" class="platform-view" hidden></section>
         <section id="view-traces" class="platform-view" hidden></section>
         <section id="view-benchmarks" class="platform-view" hidden></section>
       </main>
     </div>
 
-    <div role="alert" id="error" hidden></div>
+    <dialog id="popup"></dialog><div role="alert" id="error" hidden></div>
   </body>
 </html>

@@ -1,4 +1,5 @@
 target/
+node_modules/
 .DS_Store
 *.iml
 .idea/
@@ -8,4 +9,7 @@ target/
 *.jar
 *.war
 *.ear
+*.mv.db
+*.trace.db
+*.h2.db
 /var/

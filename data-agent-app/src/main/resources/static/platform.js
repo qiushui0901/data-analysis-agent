@@ -33,11 +33,12 @@
   const fmtPct = (v) => (v == null || Number.isNaN(Number(v)) ? '—' : Number(v).toFixed(1) + '%');
   const fmtUsd = (v) => (v == null || Number.isNaN(Number(v)) ? '$0.0000' : '$' + Number(v).toFixed(4));
 
-  const VIEWS = ['workbench', 'datasources', 'models', 'traces', 'benchmarks'];
+  const VIEWS = ['workbench', 'datasources', 'models', 'capabilities', 'traces', 'benchmarks'];
   const VIEW_TITLES = {
     workbench: '分析工作台',
     datasources: '数据源与业务语义中心',
     models: '模型管理中心',
+    capabilities: '能力扩展中心（Tools / Skills / MCP）',
     traces: 'Agent 运行轨迹 Trace',
     benchmarks: 'Agent 评测中心',
   };
@@ -81,6 +82,10 @@
     selectedBench: null,
     benchFilterCat: 'ALL',
     benchFilterPass: 'ALL',
+    capOverview: null,
+    capTab: 'skills',
+    showMcpForm: false,
+    mcpInvokeResult: null,
   };
 
   async function req(url, opts = {}) {
@@ -148,6 +153,7 @@
     $('side')?.classList.remove('open');
     if (view === 'datasources') loadDataSources().catch((e) => showToast(e.message, true));
     if (view === 'models') loadModels().catch((e) => showToast(e.message, true));
+    if (view === 'capabilities') loadCapabilities().catch((e) => showToast(e.message, true));
     if (view === 'traces') loadTraces().catch((e) => showToast(e.message, true));
     if (view === 'benchmarks') loadBenchmarks().catch((e) => showToast(e.message, true));
     requestAnimationFrame(() => window.LiquidGlass?.refreshSurfaces?.());
@@ -1600,11 +1606,367 @@
     requestAnimationFrame(() => window.LiquidGlass?.refreshSurfaces?.());
   }
 
+  // ==================== View 6: Capability Extension Center (Tools / Skills / MCP) ====================
+  async function loadCapabilities(shouldRender = true) {
+    const data = await req('/api/capabilities/overview');
+    state.capOverview = data;
+    window.DataAgentBridge?.setSkillOptions?.(data?.skills || []);
+    if (shouldRender) renderCapabilities();
+  }
+
+  function renderCapabilities() {
+    const root = $('view-capabilities');
+    if (!root) return;
+    root.replaceChildren();
+    const ov = state.capOverview;
+
+    const head = el(root, 'div', '', 'pv-head');
+    const titleBox = el(head, 'div');
+    el(titleBox, 'h1', '能力扩展中心');
+    el(titleBox, 'p', '统一管理内置与扩展工具、技能（Skills）、MCP 连接器与工具调用审计', 'pv-sub');
+    const headActions = el(head, 'div', '', 'pv-actions');
+    const refreshBtn = el(headActions, 'button', '刷新状态', 'btn-outline');
+    refreshBtn.type = 'button';
+    refreshBtn.onclick = () => loadCapabilities(true).catch((e) => showToast(e.message, true));
+
+    if (!ov) {
+      el(root, 'div', '正在加载能力扩展配置…', 'pv-card');
+      return;
+    }
+
+    const llm = ov.llmStatus || {};
+    const banner = el(root, 'div', '', 'cap-banner');
+    el(banner, 'span', (llm.realModelConfigured ? '● 真实模型已接入：' : '○ 当前为离线/演示模式：') + (llm.summary || ''));
+    const goModelBtn = el(banner, 'button', '前往模型中心配置', 'btn-outline btn-sm');
+    goModelBtn.type = 'button';
+    goModelBtn.onclick = () => switchView('models');
+
+    const toolsList = ov.tools || [];
+    const skillsList = ov.skills || [];
+    const connList = ov.connectors || [];
+    const auditsList = ov.audits || [];
+
+    const strip = el(root, 'div', '', 'kpi-strip');
+    [
+      ['已启用技能', skillsList.filter((s) => s.enabled).length + ' / ' + skillsList.length, 'is-good'],
+      ['已启用工具', toolsList.filter((t) => t.enabled).length + ' / ' + toolsList.length, ''],
+      ['MCP 连接器', connList.filter((c) => c.enabled).length + ' / ' + connList.length, ''],
+      ['近期调用审计', String(auditsList.length), ''],
+    ].forEach(([label, val, cls]) => {
+      const k = el(strip, 'div', '', 'kpi-card ' + cls);
+      el(k, 'small', label);
+      el(k, 'strong', val);
+    });
+
+    const seg = document.createElement('lg-segmented');
+    seg.className = 'cap-sub-seg';
+    seg.setAttribute('value', state.capTab);
+    seg.setAttribute('label', '能力扩展子页签');
+    [
+      ['skills', '技能库'],
+      ['tools', '统一工具'],
+      ['mcp', 'MCP 连接器'],
+      ['audits', '调用审计'],
+    ].forEach(([v, l]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.value = v;
+      b.textContent = l;
+      seg.append(b);
+    });
+    root.append(seg);
+    seg.addEventListener('change', (e) => {
+      state.capTab = e.detail?.value || seg.value;
+      renderCapabilities();
+    });
+
+    if (state.capTab === 'skills') renderSkillsTab(root, skillsList);
+    else if (state.capTab === 'tools') renderToolsTab(root, toolsList);
+    else if (state.capTab === 'mcp') renderMcpTab(root, connList);
+    else renderAuditsTab(root, auditsList);
+
+    requestAnimationFrame(() => window.LiquidGlass?.refreshSurfaces?.());
+  }
+
+  function renderSkillsTab(root, skillsList) {
+    const grid = el(root, 'div', '', 'pv-grid-2');
+    for (const sk of skillsList) {
+      const card = el(grid, 'div', '', 'pv-card');
+      const head = el(card, 'div', '', 'pv-card-head');
+      const titleBox = el(head, 'div');
+      el(titleBox, 'h2', sk.name);
+      el(titleBox, 'small', sk.skillId + (sk.builtin ? ' · 内置技能' : ' · 自定义技能'), 'pv-sub');
+      const badges = el(head, 'div', '', 'pv-actions');
+      el(badges, 'span', sk.riskLevel || 'L1', 'risk-pill risk-' + String(sk.riskLevel || 'l1').toLowerCase());
+      el(badges, 'span', sk.enabled ? '已启用' : '已停用', sk.enabled ? 'pill pill-ok' : 'pill pill-warn');
+
+      el(card, 'p', sk.summary || '', 'pv-sub');
+
+      if (sk.applicableScenarios?.length) {
+        const tags = el(card, 'div', '', 'cap-tags');
+        for (const sc of sk.applicableScenarios) el(tags, 'span', sc, 'cap-tag');
+      }
+      if (sk.requiredTools?.length) {
+        el(card, 'small', '依赖工具：' + sk.requiredTools.join('、'), 'pv-sub');
+      }
+
+      const actions = el(card, 'div', '', 'pv-actions');
+      if (sk.enabled) {
+        const useBtn = lgBtn(actions, '去工作台使用', { tone: 'tinted', cls: 'btn-sm', radius: '10' });
+        useBtn.onclick = () => {
+          switchView('workbench');
+          window.DataAgentBridge?.selectSkill?.(sk.skillId, sk.requiresDataSource);
+          showToast('已选中技能：' + sk.name);
+        };
+      }
+      const togBtn = el(actions, 'button', sk.enabled ? '停用' : '启用', 'btn-outline btn-sm');
+      togBtn.type = 'button';
+      togBtn.onclick = async () => {
+        try {
+          await req('/api/capabilities/skills/' + encodeURIComponent(sk.skillId) + '/toggle', {
+            method: 'POST',
+            body: { enabled: !sk.enabled },
+          });
+          showToast(sk.name + (sk.enabled ? ' 已停用' : ' 已启用'));
+          await loadCapabilities(true);
+        } catch (e) {
+          showToast(e.message, true);
+        }
+      };
+    }
+  }
+
+  function renderToolsTab(root, toolsList) {
+    const card = el(root, 'div', '', 'pv-card');
+    el(card, 'h2', '统一工具注册中心（Builtin / Skill / MCP）');
+    const wrap = el(card, 'div', '', 'pv-table-wrap');
+    const tbl = el(wrap, 'table');
+    const hr = el(tbl, 'tr');
+    ['工具 ID', '名称与说明', '来源', '风险等级', '超时', '状态', '操作'].forEach((h) => el(hr, 'th', h));
+    const srcLabels = { BUILTIN: '内置', SKILL: '技能', MCP: 'MCP' };
+    for (const t of toolsList) {
+      const tr = el(tbl, 'tr');
+      el(tr, 'td', t.toolId);
+      const tdDesc = el(tr, 'td');
+      el(tdDesc, 'strong', t.displayName);
+      el(tdDesc, 'div', t.description || '', 'pv-sub');
+      el(tr, 'td', srcLabels[t.sourceType] || t.sourceType);
+      const tdRisk = el(tr, 'td');
+      el(tdRisk, 'span', t.riskLevel, 'risk-pill risk-' + String(t.riskLevel || 'l1').toLowerCase());
+      el(tr, 'td', (t.timeoutMs || 0) + ' ms', 'num');
+      const tdSt = el(tr, 'td');
+      el(tdSt, 'span', t.enabled ? '启用' : (t.readOnly ? '停用' : '写拦截'), t.enabled ? 'pill pill-ok' : 'pill pill-warn');
+      const tdOp = el(tr, 'td');
+      if (t.toggleable && t.readOnly) {
+        const btn = el(tdOp, 'button', t.enabled ? '停用' : '启用', 'btn-outline btn-sm');
+        btn.type = 'button';
+        btn.onclick = async () => {
+          try {
+            await req('/api/capabilities/tools/' + encodeURIComponent(t.toolId) + '/toggle', {
+              method: 'POST',
+              body: { enabled: !t.enabled },
+            });
+            showToast('工具状态已更新');
+            await loadCapabilities(true);
+          } catch (e) {
+            showToast(e.message, true);
+          }
+        };
+      } else {
+        el(tdOp, 'small', t.readOnly ? '系统保护' : '禁止启用', 'pv-sub');
+      }
+    }
+  }
+
+  function renderMcpTab(root, connList) {
+    const topCard = el(root, 'div', '', 'pv-card');
+    const topHead = el(topCard, 'div', '', 'pv-card-head');
+    const titleWrap = el(topHead, 'div');
+    el(titleWrap, 'h2', 'MCP 连接器接入管理');
+    el(titleWrap, 'p', '安全策略：默认禁止未授权外网请求与危险命令，仅同步白名单内的只读工具，单连接器故障自动隔离。', 'pv-sub');
+    const addBtn = el(topHead, 'button', state.showMcpForm ? '收起表单' : '+ 添加 MCP 连接器', 'btn-outline btn-sm');
+    addBtn.type = 'button';
+    addBtn.onclick = () => {
+      state.showMcpForm = !state.showMcpForm;
+      renderCapabilities();
+    };
+
+    if (state.showMcpForm) {
+      const form = el(topCard, 'form', '', 'pv-form');
+      const grid = el(form, 'div', '', 'form-grid');
+      const fName = el(grid, 'label', '连接器名称', 'pv-field');
+      const iName = el(fName, 'input');
+      iName.placeholder = '例如：本地参考 MCP';
+      iName.required = true;
+
+      const fTrans = el(grid, 'label', '传输类型', 'pv-field');
+      const sTrans = el(fTrans, 'select');
+      [
+        ['MOCK_LOCAL', 'MOCK_LOCAL（本地模拟适配器）'],
+        ['HTTP_SSE', 'HTTP_SSE（本机回环端点）'],
+      ].forEach(([v, l]) => {
+        const o = el(sTrans, 'option', l);
+        o.value = v;
+      });
+
+      const fEp = el(grid, 'label', '端点 / 标识', 'pv-field');
+      const iEp = el(fEp, 'input');
+      iEp.value = 'mock://custom-local-demo';
+      iEp.required = true;
+
+      const fWl = el(grid, 'label', '工具白名单（逗号分隔，留空表示全部只读工具）', 'pv-field');
+      const iWl = el(fWl, 'input');
+      iWl.placeholder = 'calendar_holidays,kpi_glossary';
+
+      const subRow = el(form, 'div', '', 'pv-actions');
+      const submit = lgBtn(subRow, '创建并校验', { tone: 'tinted', type: 'submit', radius: '10' });
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        submit.disabled = true;
+        try {
+          const wl = iWl.value
+            .split(/[,，]/)
+            .map((x) => x.trim())
+            .filter(Boolean);
+          await req('/api/capabilities/mcp', {
+            method: 'POST',
+            body: {
+              name: iName.value.trim(),
+              transportType: sTrans.value,
+              endpointOrCommand: iEp.value.trim(),
+              allowedTools: wl,
+              allowExternalNetwork: false,
+            },
+          });
+          state.showMcpForm = false;
+          showToast('MCP 连接器已创建');
+          await loadCapabilities(true);
+        } catch (err) {
+          showToast(err.message, true);
+        } finally {
+          submit.disabled = false;
+        }
+      };
+    }
+
+    for (const c of connList) {
+      const card = el(root, 'div', '', 'pv-card');
+      const head = el(card, 'div', '', 'pv-card-head');
+      const info = el(head, 'div');
+      el(info, 'h2', c.name);
+      el(info, 'small', c.transportType + ' · ' + c.endpointOrCommand + ' · 超时 ' + c.timeoutMs + 'ms', 'pv-sub');
+      const pills = el(head, 'div', '', 'pv-actions');
+      el(pills, 'span', c.status, c.status === 'READY' ? 'pill pill-ok' : c.status === 'ERROR' ? 'pill pill-err' : 'pill pill-warn');
+
+      if (c.lastHealthMessage) el(card, 'p', c.lastHealthMessage, 'pv-sub');
+
+      const actions = el(card, 'div', '', 'pv-actions');
+      const testBtn = el(actions, 'button', '测试连接并同步工具', 'btn-outline btn-sm');
+      testBtn.type = 'button';
+      testBtn.onclick = async () => {
+        try {
+          const r = await req('/api/capabilities/mcp/' + encodeURIComponent(c.connectorId) + '/test', {
+            method: 'POST',
+            body: {},
+          });
+          showToast(r.message, !r.ok);
+          await loadCapabilities(true);
+        } catch (e) {
+          showToast(e.message, true);
+        }
+      };
+      const togBtn = el(actions, 'button', c.enabled ? '停用连接器' : '启用连接器', 'btn-outline btn-sm');
+      togBtn.type = 'button';
+      togBtn.onclick = async () => {
+        try {
+          await req('/api/capabilities/mcp/' + encodeURIComponent(c.connectorId) + '/toggle', {
+            method: 'POST',
+            body: { enabled: !c.enabled },
+          });
+          showToast('MCP 连接器状态已更新');
+          await loadCapabilities(true);
+        } catch (e) {
+          showToast(e.message, true);
+        }
+      };
+
+      if (c.syncedTools?.length) {
+        const tags = el(card, 'div', '', 'cap-tags');
+        for (const t of c.syncedTools) {
+          const allowed = c.enabled && t.readOnly && t.whitelisted;
+          const btn = el(tags, 'button', (allowed ? '▶ ' : '⊘ ') + t.toolName + (t.readOnly ? '' : ' (写操作拦截)'), 'btn-outline btn-sm');
+          btn.type = 'button';
+          btn.title = t.description || t.toolName;
+          btn.onclick = async () => {
+            try {
+              const res = await req('/api/capabilities/mcp/' + encodeURIComponent(c.connectorId) + '/invoke', {
+                method: 'POST',
+                body: { toolName: t.toolName, arguments: {} },
+              });
+              state.mcpInvokeResult = { connectorId: c.connectorId, toolName: t.toolName, result: res };
+              showToast(res.success ? res.summary : res.errorMessage, !res.success);
+              await loadCapabilities(true);
+            } catch (e) {
+              showToast(e.message, true);
+            }
+          };
+        }
+      }
+
+      if (state.mcpInvokeResult && state.mcpInvokeResult.connectorId === c.connectorId) {
+        const res = state.mcpInvokeResult.result;
+        const box = el(card, 'div', '', 'mcp-result-box');
+        el(box, 'strong', '试调用结果 · ' + state.mcpInvokeResult.toolName);
+        if (!res.success) {
+          el(box, 'p', (res.errorCode || 'DENIED') + '：' + (res.errorMessage || '已拦截'), 'pv-sub');
+        } else {
+          el(box, 'p', (res.summary || '') + '（耗时 ' + res.latencyMs + 'ms）', 'pv-sub');
+          if (res.columns?.length && res.rows?.length) {
+            const wrap = el(box, 'div', '', 'pv-table-wrap');
+            const tbl = el(wrap, 'table');
+            const hr = el(tbl, 'tr');
+            res.columns.forEach((col) => el(hr, 'th', col));
+            for (const row of res.rows.slice(0, 6)) {
+              const tr = el(tbl, 'tr');
+              row.forEach((v) => el(tr, 'td', v ?? '—'));
+            }
+          }
+        }
+      }
+    }
+  }
+
+  function renderAuditsTab(root, auditsList) {
+    const card = el(root, 'div', '', 'pv-card');
+    el(card, 'h2', '近期工具与扩展调用审计（租户隔离）');
+    if (!auditsList.length) {
+      el(card, 'p', '暂无工具调用审计记录，发起一次对话或试调用 MCP 工具后即可查看。', 'pv-sub');
+      return;
+    }
+    const wrap = el(card, 'div', '', 'pv-table-wrap');
+    const tbl = el(wrap, 'table');
+    const hr = el(tbl, 'tr');
+    ['时间', '工具 ID', '来源', '风险', '结果', '耗时', '摘要'].forEach((h) => el(hr, 'th', h));
+    for (const a of auditsList) {
+      const tr = el(tbl, 'tr');
+      el(tr, 'td', a.createdAt ? new Date(a.createdAt).toLocaleTimeString('zh-CN') : '—');
+      el(tr, 'td', a.toolId);
+      el(tr, 'td', a.sourceType);
+      const tdR = el(tr, 'td');
+      el(tdR, 'span', a.riskLevel, 'risk-pill risk-' + String(a.riskLevel || 'l1').toLowerCase());
+      const tdO = el(tr, 'td');
+      el(tdO, 'span', a.outcome, a.outcome === 'COMPLETED' || a.outcome === 'LLM' ? 'pill pill-ok' : a.outcome === 'DENIED' ? 'pill pill-err' : 'pill pill-warn');
+      el(tr, 'td', (a.latencyMs || 0) + ' ms', 'num');
+      el(tr, 'td', a.detail || '—');
+    }
+  }
+
   window.PlatformUI = {
     switchView,
     attachReportActions,
     onLogin() {
       loadDataSources(false).catch(() => {});
+      loadCapabilities(false).catch(() => {});
     },
   };
 })();
